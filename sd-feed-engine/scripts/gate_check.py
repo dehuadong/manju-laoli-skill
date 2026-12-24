@@ -143,20 +143,66 @@ def parse_shots(body):
     return shots
 
 
+# 内联拍与旧字段共用四元组，供闸门 2 和 script_feed_diff.py 直接调用。
+_SPEECH = (r'[ \t]*([^{}【】（(:：\n\r]+?)[ \t]*(?:[（(]([^）)\r\n]*)[）)])?'
+           r'[ \t]*[:：][ \t]*["“]([^{}\n\r]*?)["”][ \t]*')
+DLG_BEAT_RE = re.compile(r'\{' + _SPEECH + r'\}')
+_TIME = re.compile(r'(\d+(?:\.\d+)?)\s*[-–~]\s*(\d+(?:\.\d+)?)\s*[s秒]\s*[:：]?\s*$')
+
+
 def parse_lines(body):
-    """解析台词，返回 [(角色, 语气, 台词, 全行)]"""
+    """按出现顺序解析内联拍及旧字段，返回 [(角色, 语气, 台词, 匹配原文)]"""
     out = []
     # 修正：引号定界改非贪婪 `(.*?)"】` —— 台词内嵌引号（如「先认一句"我做得够好了"」）
     # 会把旧的 `[^"]*` 截断或整句漏检（静默失检）。新式以「"】」为唯一收尾锚点。
-    # 兼容新标准无【】写法（台词：@角色（语气）：“……”）与旧【】写法
+    # 兼容两种历史行尾字段，新增的内联拍由 DLG_BEAT_RE 解析
     pattern_br = r'【([^【】（(:：\n]+?)(?:[（(]([^）)\n]*)[）)])?\s*[:：]\s*["“](.*?)["”]\s*】'
-    for m in re.finditer(pattern_br, body):
-        out.append((m.group(1).strip(), (m.group(2) or '').strip(), m.group(3), m.group(0)))
-    if not out:
-        pattern_plain = r'台词[：:]\s*(?!无(?:[。\s]|$))([^【】（(:：\n]+?)(?:[（(]([^）)\n]*)[）)])?\s*[:：]\s*["“]([^"”\n]+)["”]'
-        for m in re.finditer(pattern_plain, body):
+    pattern_plain = r'台词[：:]\s*(?!无(?:[。\s]|$))([^【】（(:：\n]+?)(?:[（(]([^）)\n]*)[）)])?\s*[:：]\s*["“]([^"”\n]+)["”]'
+    matches = list(re.finditer(pattern_br, body))
+    matches.extend(re.finditer(pattern_plain, body))
+    matches.extend(DLG_BEAT_RE.finditer(body))
+    # 混合来稿保持发声顺序，已匹配台词中的引语不重复计数。
+    end = 0
+    for m in sorted(matches, key=lambda match: match.start()):
+        if m.start() >= end:
             out.append((m.group(1).strip(), (m.group(2) or '').strip(), m.group(3), m.group(0)))
+            end = m.end()
     return out
+
+
+def beat_errors(line, duration=None):
+    """只传入单镜。分拍用镜内相对秒，首拍也允许省略时码。"""
+    if not ('{' in line or '}' in line):
+        return []
+    pic, _, sound = line.partition('声音：')
+    if '{' in sound or '}' in sound:
+        return ['声音段不得使用内联拍，OS/VO 只写画外声']
+    clean = DLG_BEAT_RE.sub('', pic)
+    if '{' in clean or '}' in clean:
+        return ['内联台词拍格式错误或 {} 未闭合，须在同一行写完整']
+    if re.search('台词[：:]', clean + sound):
+        return ['内联拍与行尾台词字段混用']
+    errors = []
+    end = 0
+    for m in DLG_BEAT_RE.finditer(pic):
+        if not m[1].strip() or not (m[2] or '').strip() or not m[3].strip():
+            errors.append('内联拍缺角色、语气或台词')
+        if re.search(r'画外|旁白|独白|\b(?:OS|VO)\b', m[1]+(m[2] or ''), re.I):
+            errors.append('画外声应放在声音段')
+        action = re.split(r'[；;。{}\n]|背景[：:]|光线[：:]|\d+(?:\.\d+)?\s*[-–~]\s*\d+(?:\.\d+)?[s秒]', pic[m.end():], 1)[0]
+        if not action.strip(' \t，,、：:'):
+            errors.append('内联台词后须紧跟同拍动作')
+        tm = _TIME.search(pic[:m.start()])
+        if not tm and pic.count('{') > 1:
+            errors.append('同镜多句必须逐句标注镜内时码')
+        if tm:
+            a, b = map(float, tm.groups())
+            if a < end or b <= a or (duration is not None and b > duration + 1e-6):
+                errors.append('对白拍时码重叠、倒置或超出本镜')
+            elif len(re.findall(r'[\u4e00-\u9fff]', m[3])) > 6*(b-a)+1e-6:
+                errors.append('对白拍超过每秒6字，请延长该拍或重排动作')
+            end = b
+    return errors
 
 
 # ---------- 闸门 6B · 素材形态（权威 = 总控 references/asset-delivery-modes.md） ----------
@@ -250,6 +296,10 @@ def self_test():
     这两类一旦失手，闸门会照打 PASS——假 PASS 比假 FAIL 危险一个量级。
     """
     ok = 0
+    for view, valid in (("西侧朝东；画框映射=北左南右", True), ("西侧朝东；画框映射=南左北右", False)):
+        errors, _ = check_g7_g8_v76("机位侧=" + view)
+        if bool(errors) == valid:
+            print("FAIL self-test: G8-PROJECTION", view); ok = 1
     if frac_to_sec('5') != 0.5 or frac_to_sec('50') != 0.5 or frac_to_sec('05') != 0.05 \
        or frac_to_sec(None) != 0.0:
         print('FAIL self-test: frac_to_sec 位数换算错误（.5 应为 0.5s，.05 应为 0.05s）'); ok = 1
@@ -284,6 +334,26 @@ def self_test():
         print('FAIL self-test: 闸门5 在 model=2.0 挂 10 图应超限（上限 9），实判合规'); ok = 1
     elif img_gate_check(40, '2.5', 40)[0]:
         print('FAIL self-test: 闸门5 --img-limit 覆盖失效（40 应放行 40 图）'); ok = 1
+    sample = "【场景资产】镜1起用图2。"
+    binding = "参考@图2的人物空间站位，其中蓝色人偶对应角色甲。"
+    if not check_g7_g8_v76(sample)[0] or check_g7_g8_v76(sample + binding)[0]:
+        print("FAIL self-test: G8-MANNEQUIN"); ok = 1
+    bare = "【场景资产】@//prp/03 测试道具（图3）"
+    if not check_g7_g8_v76(bare)[0] or check_g7_g8_v76(bare + "用作道具参考，角色甲右手持握。")[0]:
+        print("FAIL self-test: G8-ASSET-USE"); ok = 1
+    base = "机位侧=东侧朝西；固定可见锚=墙\n【场景资产】@//scn/01 空间甲（图1）用作过渡场景参考。\n"
+    env = "时间=白昼；光影=西侧柔光；天气=晴；声音=虫鸣"
+    left, right = base + "环境落点：" + env, base + "环境起点：" + env
+    fig = "；过渡场景图=图1"
+    cases = [(left, right, False), (left + fig, right + fig, False),
+             (left + fig, right, True), (left + fig, right.replace("图1", "图2") + fig, True),
+             (left, right.replace("晴", "阴") + "\n环境转场：原因=次日；声音=虫鸣切断", False),
+             (left, right + "\n环境转场：原因=换场", True)]
+    for value in ("白昼", "西侧柔光", "晴", "虫鸣"):
+        cases.extend([(left, right.replace(value, ""), True), (left, right.replace(value, "变化"), True)])
+    for a, b, expected in cases:
+        if bool(check_g7_g8_v76("", [("甲", a), ("乙", b)])[0]) != expected:
+            print("FAIL self-test: G8-ENV", b); ok = 1
     if not ok:
         print('[+] gate_check self-test PASSED')
     return ok
@@ -303,6 +373,7 @@ def main():
     ap.add_argument('--tol', type=float, default=0.8,
                     help='闸门2 判定容差(s)：V9.0.0 以最快档 7 字/秒为判定基准，'
                          '仅当「字数÷7 + 停顿 > 镜长 + tol」才判真念不完。默认 0.8')
+    ap.add_argument('--legacy-dialogue', action='store_true', help='只读检查历史行尾台词稿')
     ap.add_argument('--syntax', default='auto', choices=['auto', 'on', 'off'],
                     help='P14 判据级去重：auto=检测到总控机检引擎就一次性拉取 C 系判据'
                          '（取代本脚本原先重复实现的闸门0/1b/2语气位）；on=强制必须有引擎；'
@@ -354,6 +425,17 @@ def main():
 
     for ui, (title, body) in enumerate(units, 1):
         shots = parse_shots(body)
+        if '【时间轴分镜】' in body:
+            timeline = body.split('【时间轴分镜】', 1)[1].split('【音效】', 1)[0]
+            for line in timeline.splitlines():
+                if not parse_shots(line) and ('{' in line or '}' in line or
+                        (not a.legacy_dialogue and re.match(r'\s*台词[：:]', line))):
+                    fails.append(f'闸门0 段{ui}：台词不可脱离镜行或跨行')
+        for no, start, end, shot in shots:
+            for error in beat_errors(shot, end - start):
+                fails.append(f'闸门0 段{ui} 镜头{no}：{error}')
+            if not a.legacy_dialogue and re.search(r'台词[：:]\s*(?!无(?:[。\s]|$))\S', shot):
+                fails.append(f'闸门4 段{ui} 镜头{no}：新稿须将台词内联到动作拍，历史稿可用 --legacy-dialogue')
         dur = (shots[-1][2] - shots[0][1]) if shots else 0
         chars = len(body)
         figs = sorted(set(int(x) for x in re.findall(r'图(\d+)', body)))
@@ -485,6 +567,70 @@ def check_g7_g8_v76(text, units=None):
     """
     fails, warns = [], []
     unit_list = list(units) if units else []
+    if len(unit_list) > 1:
+        bodies = [u[1] if isinstance(u, tuple) else str(u) for u in unit_list]
+        # 老稿无记录时提示人工核对。启用记录后逐个切点比对，转场须说明声音处理。
+        if not any(re.search(r"^环境(?:起点|落点|转场)[:：]", b, re.M) for b in bodies):
+            warns.append("G8-ENV 多段稿未记录环境起落点，需核对相邻镜的时间、光影、天气、声音")
+        else:
+            fields = ("时间", "光影", "天气", "声音", "过渡场景图")
+            for n, (left, right) in enumerate(zip(bodies, bodies[1:]), 1):
+                tag = f"G8-ENV 段{n}→{n+1}"
+                states = []
+                for label, body in (("落点", left), ("起点", right)):
+                    lines = re.findall(rf"^环境{label}[:：](.*)$", body, re.M)
+                    state = {}
+                    if len(lines) == 1:
+                        for part in re.split("[；;]", lines[0].strip().rstrip("。")):
+                            key, _, val = part.partition("=")
+                            state[key.strip()] = val.strip()
+                    for key in fields[:4]:
+                        if not state.get(key):
+                            fails.append(f"{tag} {label}缺{key}")
+                    fig = state.get("过渡场景图")
+                    if fig is not None and (not re.fullmatch(r"图\d+", fig) or not re.search(
+                            rf"【场景资产】[^\n【]*@//scn/\d+\s+[^@\n【]*（{re.escape(fig)}）[^@。；\n]*过渡", body)):
+                        fails.append(f"{tag} {label}缺对应过渡场景图引用或用途")
+                    states.append(state)
+                jump = re.search(r"^环境转场[:：]原因=([^；;\n]+)[；;]声音=([^\n]+)", right, re.M)
+                if jump and not all(v.strip(' 。\r') for v in jump.groups()):
+                    jump = None
+                if not jump and re.search(r"^环境转场[:：]", right, re.M):
+                    fails.append(f"{tag} 转场缺原因或声音处理")
+                for key in fields:
+                    if states[0].get(key) != states[1].get(key) and (not jump or key == "过渡场景图"):
+                        fails.append(f"{tag} {key}不连续")
+    # 只对明确挂载的静态白模核对图号及人偶绑定，跳过普通场景母版。
+    models = dict(re.findall(r"^### 图(\d+) · [^\n]*3D白模[^\n]*\n(?:(?!^### ).)*?【核心区域初始站位[^】]*】([^\n]*)", text, re.M | re.S))
+    # 水平镜头的画右方向为朝向顺时针旋转 90°。只检查明确写出的方位对。
+    compass = ("北", "东北", "东", "东南", "南", "西南", "西", "西北")
+    for idx, item in enumerate(unit_list or [text], 1):
+        body = item[1] if isinstance(item, tuple) else str(item)
+        for scene in re.findall(r"【场景资产】([^【\n]*)", body):
+            # 逐项检查带编码的裸引用，保留已有括号内用途和前置用途写法。
+            for ref in re.finditer(r"@//(?:scn|prp)/\d+\s+[^@。；（）\n]+（图\d+）(?=\s*(?:@//|[。；;]|$))", scene):
+                prefix = re.split(r"[。；;）]", scene[:ref.start()])[-1].strip()
+                if not prefix or re.fullmatch(r"镜\d+起切至", prefix):
+                    fails.append(f"G8-ASSET-USE 段{idx}：{ref.group()} 缺少本段具体用途")
+            refs = re.findall(r"(?:镜\d+起用图|站位参考图[：:]\s*@图|参考\s*@图(?=\d+\s*的人物空间站位))(\d+)", scene)
+            needed = set(refs)
+            needed.update(set(re.findall(r"（图(\d+)[，）]", scene)) & models.keys())
+            bindings = dict(re.findall(r"参考\s*@图(\d+)\s*的人物空间站位[，,]\s*其中([^。；;\n]+)", scene))
+            for num in sorted(needed | bindings.keys()):
+                pairs = re.findall(r"([^，、,。\s]+?)色人偶对应@?([^，、,。\s]+)", bindings.get(num, ""))
+                roles = re.findall(r"(?:^|。)([^。，]+?)位于", models.get(num, ""))
+                mapped = [c + r if c + r in roles else c + "色" + r for c, r in pairs]
+                if not pairs or (roles and sorted(mapped) != sorted(roles)):
+                    fails.append(f"G8-MANNEQUIN 段{idx} 图{num}：请逐人核对「参考@图{num}的人物空间站位，其中×色人偶对应角色名」。")
+        for m in re.finditer(r"机位侧=\s*([东西南北]{1,2})侧朝([东西南北]{1,2})\s*[;；]\s*画框映射=\s*(?:([东西南北]{1,2})左([东西南北]{1,2})右|画面左[·：:]\s*([东西南北]{1,2})[^；;\n]*?[／/]\s*画面右[·：:]\s*([东西南北]{1,2}))", body):
+            side, look, left, right, left_anchor, right_anchor = m.groups()
+            left, right = left or left_anchor, right or right_anchor
+            if look not in compass or side != compass[(compass.index(look) + 4) % 8]:
+                continue  # 非对心机位不据侧别猜测构图
+            i = compass.index(look)
+            if left not in {compass[(i - d) % 8] for d in (1, 2, 3)} or right not in {compass[(i + d) % 8] for d in (1, 2, 3)}:
+                fails.append(f"G8-PROJECTION 段{idx}：{side}侧朝{look}与{left}左{right}右冲突，横轴应为{compass[i-2]}左{compass[(i+2)%8]}右")
+
     segs = re.findall(r"(?:^|\n)#{1,3}\s*第\s*\d+\s*段|(?:^|\n)【第\s*\d+\s*段", text)
     is_multi = len(unit_list) >= 2 or len(segs) >= 2
     if not is_multi:

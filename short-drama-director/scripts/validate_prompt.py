@@ -413,6 +413,26 @@ PURE_AMBIENT_SEG_MAX = 10 # 全段无台词（纯氛围段）时长上限（s）
 NO_LINE_RE = re.compile(r"台词：\s*无(?![\u4e00-\u9fffA-Za-z0-9])")
 DIALOGUE_RE = re.compile(r"台词：\s*(?!无(?![\u4e00-\u9fffA-Za-z0-9]))")
 
+# 只转换画内拍，声音段中的花括号保留给 C14 检查。
+_SPEECH = (r'[ \t]*([^{}【】（(:：\n\r]+?)[ \t]*(?:[（(]([^）)\r\n]*)[）)])?'
+           r'[ \t]*[:：][ \t]*["“]([^{}\n\r]*?)["”][ \t]*')
+DLG_BEAT_RE = re.compile(r'\{' + _SPEECH + r'\}')
+
+
+def normalize_dialogue_beats(text):
+    """按行产生旧判据可读的无字幕内部视图，原稿不回写。"""
+    def convert(match):
+        line = match[0]
+        pic, _, sound = line.partition('声音：')
+        beats = list(DLG_BEAT_RE.finditer(pic))
+        if not beats or '台词：' in line or '{' in sound:
+            return line
+        return DLG_BEAT_RE.sub('', line) + '。台词：' + '；'.join(
+            m[0][1:-1].strip() for m in beats)
+    return re.sub(r'^[^\r\n]*\{[^\r\n]*', convert, text, flags=re.M) if '{' in text else text
+
+
+
 # ---- C1b 台词字数 ÷ 镜长（2026-12-09 · 2.0/2.5 通用 · 用户裁定「5 秒念 6 字 / 1 秒塞 8 字」）----
 # 病根：台词只锁了「语气位」，从未锁「字数 ÷ 镜长」。实测 2.0 稿同时出现两种倒挂——
 #   ≤1.2s 塞 7 字（模型必吞字、口型对不上）与 ≥4.5s 只念 6 字（画面僵成 talking head），
@@ -1400,6 +1420,7 @@ def validate(text, model="2.5", mode="new", combat="auto", c23="auto",
     _raw_len = len(text)
     _raw_text_for_c30 = text
     text = _strip_md_meta(text)
+    text = normalize_dialogue_beats(text)
     # ---- C1/C2/C3 时间轴（逐段 · 2026-10-10 修正「单段假设」）----
     # 病根：旧实现按整份文件算一条时间轴——「投喂提示词组 × N 组」的交付稿（每段各从 00:00
     # 起手、各 ≤15s）会被判成「C3 重叠(15.0 vs 0.0)」＋「C2 镜头数 16 > 段长÷3s 上限 5」，
@@ -2066,7 +2087,7 @@ def validate(text, model="2.5", mode="new", combat="auto", c23="auto",
                           "改闭口神态微特写承载（嘴唇紧闭/瞳孔/手指，见 vo-os-weaving.md 纪律 2）")
         # ② OS/VO 写进台词字段（台词字段只装画内开口对白）
         if dlg_seg and (is_os and OS_PAT.search(dlg_seg) or is_vo and VO_PAT.search(dlg_seg)):
-            issues.append(f"C14 第{ln_i}行 OS/VO 写进了台词字段——画外声一律走「声音：」段并标注画外身份，台词字段写\"台词：无。\"")
+            issues.append(f"C14 第{ln_i}行 OS/VO 写进了台词字段——画外声一律走「声音：」段并标注画外身份，画面中不写对应的对白拍")
         # ③ OS/VO 使用 {} 台词字符（锁口型必穿帮）
         if snd_seg and re.search(r"\{[^}]*\}", snd_seg):
             issues.append(f"C14 第{ln_i}行 OS/VO 使用 {{}} 台词字符——{{}} 是锁口型对白通道，画外声禁用；走声音段文字标注（见 vo-os-weaving.md §二）")
@@ -2162,7 +2183,7 @@ def validate(text, model="2.5", mode="new", combat="auto", c23="auto",
             if hit:
                 warns.append(f"C16a 第{ln_i}行 语气错位：画面段出现声音词 {sorted(set(hit))}——"
                              "声音词会被模型当视觉信息渲染（画出一张冷笑的脸），应移入台词语气位 "
-                             "`台词：角色（语气）：“…”`（model-adapters §5.2，禁外层【】防烧字幕）")
+                             "`{角色（语气）：“…”} 同拍动作`（model-adapters §5.2，禁外层【】防烧字幕）")
             tm = TONE_TAG_RE.search(line[di:])
             if tm is None:
                 miss.append(ln_i)
@@ -2181,11 +2202,11 @@ def validate(text, model="2.5", mode="new", combat="auto", c23="auto",
         if model in ("2.5", "2.6"):
             _sub_br = [ln_i for ln_i, line, di in _dlg if "台词：【" in line[di:di+6]]
             if _sub_br:
-                issues.append(f"C1b-SUBTITLE-BRACKET 检出 {len(_sub_br)} 处台词外层用了【】包裹（Seedance 2.5 官方语法中【】= 烧录屏幕字幕，实测会直接把台词印在画面底部！请去掉【】，改写为 台词：@角色（语气）：“……”）")
+                issues.append(f"C1b-SUBTITLE-BRACKET 检出 {len(_sub_br)} 处台词外层用了【】包裹（Seedance 2.5 官方语法中【】= 烧录屏幕字幕，实测会直接把台词印在画面底部！请去掉【】，改写为 {{@角色（语气）：“……”}} 同拍动作）")
         if len(miss) / len(_dlg) > TONE_MISS_RATIO:
             warns.append(f"C16b 语气缺失：{len(miss)}/{len(_dlg)} 条台词未带语气位"
                          f"（缺失率 {len(miss)/len(_dlg):.0%} > 阈值 {TONE_MISS_RATIO:.0%}）——"
-                         "台词应写 `台词：角色（语气）：“…”`（禁外层【】防烧字幕）；2.0/2.5 同规格必写，"
+                         "台词应写 `{角色（语气）：“…”} 同拍动作`（禁外层【】防烧字幕）；2.0/2.5 同规格必写，"
                          "缺语气会让声音与表情一并扁平（官方点名 tone_qualifiers）")
 
     # C17 摆位必入画（model-adapters §5.0.1 人物账连续）· 2026-10-10 逐段化

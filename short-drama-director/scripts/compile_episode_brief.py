@@ -230,9 +230,9 @@ def compile_brief(
 
     # Pre-built skeleton matching ONLY chosen locks
     if seam == "freeze" and multi_seg:
-        last_shot_hint = f"00:{seg_len-3:02d}.0-00:{seg_len:02d}.0 [镜头N] 中景 · 50mm · 平视 · 缓停。@CHR-01 与 @CHR-02 保持站位，末 0.5 秒全体保持姿态与站位、动作稳停定格。声音：[SFX: 环境余响]。台词：无。"
+        last_shot_hint = f"00:{seg_len-3:02d}.0-00:{seg_len:02d}.0 [镜头N] 中景 · 50mm · 平视 · 缓停。@CHR-01 与 @CHR-02 保持站位，无台词，末 0.5 秒全体保持姿态与站位、动作稳停定格。声音：[SFX: 环境余响]。"
     else:
-        last_shot_hint = f"00:{seg_len-2:02d}.0-00:{seg_len:02d}.0 [镜头N] 近景 · 85mm · 侧45度 · 急推。@CHR-01 动作/台词演满至最后一帧直接硬切（不写定格与接口余量）。声音：[SFX: 动作收束音效]。台词：@CHR-01（冷沉）：“……”"
+        last_shot_hint = f"00:{seg_len-2:02d}.0-00:{seg_len:02d}.0 [镜头N] 近景 · 85mm · 侧45度 · 急推。0-2s{{@CHR-01（冷沉）：“……”}} @CHR-01 动作/台词演满至最后一帧直接硬切（不写定格与接口余量）。声音：[SFX: 动作收束音效]。"
 
     sfx_hint = "纯高密物理/环境音效，无BGM" if combat != "none" else "环境底噪与动作细微音效，按需极克制情绪铺底或无BGM"
     seg_type_tag = "战斗动作段" if combat != "none" else "文戏对话段"
@@ -270,8 +270,8 @@ def compile_brief(
 【核心人物】@CHR-01（参考图1，声线锁：[音色/语速/情绪底色]）；@CHR-02（参考图2，声线锁：……）
 【站位声明】@CHR-01（画面左 · 具体锚点 · 朝右 · 姿态）；@CHR-02（画面右 · 具体锚点 · 朝左 · 姿态）；之外无其他人物 | 机位侧=基准机位侧 | 固定可见锚=[场景背景锚]
 【时间轴分镜】
-00:00.0-00:02.5 [镜头1] 全景 · 35mm · 平视 · 缓推。画面左 @CHR-01（具体动作），画面右 @CHR-02（具体动作）……（凡全景必点名本段全部在场 @CHR）。声音：[SFX: 具体环境/动作声]。台词：@CHR-01（语气）：“口语台词，严格≤6.0字/秒。”
-……（中段按本集节奏时钟切镜，严禁台词外层套【】）……
+00:00.0-00:02.5 [镜头1] 全景 · 35mm · 平视 · 缓推。0-2s{{@CHR-01（语气）：“口语台词，严格≤6.0字/秒。”}} 画面左 @CHR-01（具体动作），画面右 @CHR-02（具体动作）……（凡全景必点名本段全部在场 @CHR）。声音：[SFX: 具体环境/动作声]。
+……（中段按本集节奏时钟切镜，严禁台词外层套【】。画内台词内联在发声拍，紧跟同步动作，画外声仅入声音段）……
 {last_shot_hint}
 【音效】{sfx_hint}
 【强制禁止项】画面：禁字幕、禁水印（含 Logo）；音频：禁背景音乐、禁旁白。
@@ -302,7 +302,11 @@ def run_self_test() -> int:
     for idx, kw in enumerate(cases, 1):
         out = compile_brief(**kw)
         assert len(out) <= DEFAULT_MAX_CHARS, f"case {idx} too long: {len(out)}"
-        assert "台词：【" not in out, f"case {idx} leaked 台词：【"
+        skeleton = out.split("本集唯一七段式投喂骨架")[-1]
+        assert "台词：" not in skeleton, f"case {idx} leaked trailing dialogue"
+        assert "{@CHR-01（语气）：“口语台词，严格≤6.0字/秒。”} 画面左 @CHR-01（具体动作），画面右 @CHR-02（具体动作）" in skeleton
+        assert "凡全景必点名本段全部在场 @CHR" in skeleton
+        assert "中段按本集节奏时钟切镜，严禁台词外层套【】" in skeleton
         assert "C1b-SUBTITLE-BRACKET" in out, f"case {idx} missing live P0 redlines"
         assert "画面：禁字幕、禁水印（含 Logo）；音频：禁背景音乐、禁旁白。" in out, f"case {idx} missing 4-item ban"
         if kw["combat"] == "none":
@@ -310,6 +314,7 @@ def run_self_test() -> int:
         if kw["combat"] == "R3":
             assert "11 环动力链" not in out, f"case {idx} leaked R1 into R3"
         if kw["seam"] == "hardcut":
+            assert "{@CHR-01（冷沉）：“……”} @CHR-01 动作/台词演满至最后一帧直接硬切（不写定格与接口余量）。声音：[SFX: 动作收束音效]" in skeleton
             assert "动作稳停定格。声音" not in out, f"case {idx} leaked freeze shot into hardcut"
         if kw["duration"] <= MODEL_SPECS[kw["model"]]["max_seg"]:
             assert "单段直出" in out, f"case {idx} should detect single-segment"

@@ -94,6 +94,25 @@ def _orientation_word(aspect):
     return "横屏"
 
 
+def inline_action(action, dialogue, duration):
+    """预排多拍直接保留。独立的单句 dialogue 默认与本镜动作同时起声。"""
+    dlg = (dialogue or "无").strip("。 ")
+    if not dlg or dlg == "无":
+        return action
+    if "{" in action:
+        raise ValueError("action 已含内联拍，不能重复传 dialogue")
+    if dlg.startswith("台词："):
+        dlg = dlg[3:].strip()
+    if dlg.startswith("【") and dlg.endswith("】"):
+        dlg = dlg[1:-1].strip()
+    if dlg.startswith("{") and dlg.endswith("}"):
+        dlg = dlg[1:-1].strip()
+    if re.search(r"[{}]|】\s*【", dlg):
+        raise ValueError("多句对白请在 action 内逐拍编排")
+    prefix = "画面主体：" if action.startswith("画面主体：") else ""
+    return f"{prefix}0-{duration:g}s{{{dlg}}} {action[len(prefix):]}"
+
+
 def compile_project_to_feed(state):
     locks = state.get("locks", {})
     mode = locks.get("asset_mode", "M1").upper()
@@ -217,6 +236,7 @@ def compile_project_to_feed(state):
             t_str = f"{st_t // 60:02d}:{st_t % 60:02d}-{ed_t // 60:02d}:{ed_t % 60:02d}"
             spec = _ensure_focal(sh.get("spec", "中景 · 平视 · 固定"))
             act = sh.get("action", "").rstrip("。； ")
+            act = inline_action(act, sh.get("dialogue"), ed_t - st_t)
             # 遵循 C20m 铁律：镜行正文严禁默认塞入「85mm F1.4极浅景深阴影侧取景（焦平面全程死锁面部无漂移）/ 10-15厘米 / 极细微规律呼吸式微动」等摄影机说明书废话，100% 留给人物与道具纯物理动作
             opt_lock = sh.get("optics_and_camera_lock", "").strip("。； ")
             if opt_lock and opt_lock not in act:
@@ -227,10 +247,7 @@ def compile_project_to_feed(state):
                     settle_t = max(st_t, ed_t - 1.0)
                     act += f"；第 {settle_t:g} 秒起运动收束，末 0.5 秒全体人物保持姿态与站位、动作完全稳停定格"
             snd = sh.get("sound", "环境音").rstrip("。 ")
-            dlg = sh.get("dialogue", "无").rstrip("。 ")
-            if dlg.startswith("【") and dlg.endswith("】"):
-                dlg = dlg[1:-1].strip()
-            shot_lines.append(f"{t_str} [镜头{no}] {spec}。{act}。声音：{snd}。台词：{dlg}。")
+            shot_lines.append(f"{t_str} [镜头{no}] {spec}。{act}。声音：{snd}。")
 
         sfx_sum = seg.get("sfx_summary", "自然环境音，对白清晰置顶")
         # 遵循 C19 粉色大象效应铁律：不在【强制禁止项】里重复写具体道具名词（如「禁止同时出现两个眼镜」反会诱发双眼镜），全靠【核心人物】正向替换语锁死
@@ -311,6 +328,8 @@ def self_test():
     _seg2["shots"][0]["dialogue"] = "陈枭（冷声·克制）：“表，我戴了三年。”"
     st["segments"] = [st["segments"][0], _seg2]
     feed_md = compile_project_to_feed(st)
+    assert "台词：" not in feed_md, "新稿不能再输出行尾台词栏"
+    assert '{陈枭（冷声·克制）：“表，我戴了三年。”}' in feed_md
 
     # 0. 多段产物形态断言（P11 新增：把「编译器产物必须长什么样」写死）
     assert feed_md.count("【画幅风格】") == 2, \

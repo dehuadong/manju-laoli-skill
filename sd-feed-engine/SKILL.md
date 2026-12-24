@@ -6,7 +6,7 @@ version: "9.0.0"
 ---
 
 # sd-feed-engine · 投喂引擎（交付层 · 最后一道关）
-> ★ **V9.0.0 前置挂接**：封装 `声音：` 与 `台词：` 栏前必复核 `sd-qc-engine/references/sound-design-template.md §一~§二`（OS 闭口、VO 不复述画面、动作 SFX 不盖人声、善用静默）。
+> ★ **V9.0.0 前置挂接**：封装声音段与内联对白前必复核 `sd-qc-engine/references/sound-design-template.md §一~§二`（OS 闭口、VO 不复述画面、动作 SFX 不盖人声、善用静默）。 画内开口必须内联至动作拍，禁镜末台词字段。见 `references/feed-mode-and-gates.md` 闸门 4·补。
 
 
 【漫剧老李 V9.0.0 套装 · 子技能 · L3 交付层】。本技能是套装新增的**投喂适配引擎**，融合自 script-writing-studio 06 模块。完整全流程从总控 short-drama-director 进入。

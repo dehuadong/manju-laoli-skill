@@ -38,6 +38,61 @@ class StabilityTests(unittest.TestCase):
                 module.main()
         return result.exception.code, output.getvalue()
 
+    def test_gate_standalone(self):
+        # 在隔离解释器中仅加载 gate_check.py，禁止从套装目录导入其他脚本。
+        script = Path(self.tmp.name) / 'gate_check.py'
+        script.write_bytes((FEED / script.name).read_bytes())
+        probe = """
+import runpy
+gate = runpy.run_path('gate_check.py')
+body = '台词：【甲（低）：“一”】0-1s{乙（急）：“二”} 乙抬手。台词：丙（轻）：“三”'
+assert [x[2] for x in gate['parse_lines'](body=body)] == ['一', '二', '三']
+assert gate['DLG_BEAT_RE'].search(body)[3] == '二'
+"""
+        subprocess.run([sys.executable, '-I', '-c', probe], cwd=self.tmp.name, check=True)
+
+    def test_inline_dialogue_pipeline(self):
+        from compile_feed import inline_action
+        from validate_prompt import normalize_dialogue_beats
+        from build_board_lite import export_srt_text
+        a = '0-1s{@甲（急）：“快走！”} 甲朝左招手。'
+        b = '1-2s{乙（轻声）："好。"} 乙抬头。'
+        line = a + b + '声音：风。'
+        self.assertEqual(inline_action(a+b, None, 2), a+b)
+        self.assertEqual(inline_action('画面主体：甲抬手', '【甲（急）：“走！”】', 2),
+                         '画面主体：0-2s{甲（急）：“走！”} 甲抬手')
+        with self.assertRaises(ValueError):
+            inline_action(a, '甲（急）：“走！”', 2)
+        self.assertEqual([m[2] for m in gate.parse_lines(line+'台词：丙（急）：“慢点。”')],
+                         ['快走！', '好。', '慢点。'])
+        normalized = normalize_dialogue_beats(line)
+        self.assertEqual(validator._dlg_quoted(normalized), '快走！好。')
+        self.assertEqual(normalized, normalize_dialogue_beats(normalized))
+        self.assertNotIn('台词：【', normalized)
+        data = {'segments': [{'off': 10, 'shots': [{'start': 2, 'end': 4, 'text': line}]}]}
+        srt = export_srt_text(data)
+        self.assertIn('00:00:13,000 --> 00:00:14,000', srt)
+        self.assertIn('快走！', srt)
+        self.assertIn('好。', srt)
+
+    def test_inline_gate(self):
+        valid = '0-1s{甲（急）：“走！”} 甲抬手。'
+        old = '台词：@甲（急）：“走！”'
+        cases = [(valid, True), (old, False), (valid+old, False),
+                 (valid.replace('}', ''), False), (valid.replace('甲抬手', ''), False),
+                 (valid.replace('1s', '3s'), False), ('声音：'+valid, False),
+                 (valid.replace('走！','一二三四五六七八'), False),
+                 (valid.replace('甲抬手', '\n甲抬手'), False),
+                 ('声音：神语（画外）：“走！”', True)]
+        for shot, ok in cases:
+            with self.subTest(shot=shot):
+                self.path.write_text('素材形态：M0\n'+self.unit().replace('台词： ', shot), encoding='utf8')
+                args = [str(self.path), '--syntax', 'off']
+                code, output = self.cli(gate, args)
+                self.assertEqual(code == 0, ok, output)
+                if shot == old:
+                    self.assertEqual(self.cli(gate, args+['--legacy-dialogue'])[0], 0)
+
     def test_dialogue_blocks(self):
         text = '台词：【甲(正常)："先说一句\"你好\""】【乙（急促）：“再说一句”】【丙："缺语气"】'
         self.path.write_text(text, encoding='utf-8')

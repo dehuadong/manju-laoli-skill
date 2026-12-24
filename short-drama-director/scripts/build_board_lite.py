@@ -637,6 +637,21 @@ def total_duration(data):
     return max(max(sh["end"] for sh in s["shots"]) for s in segs)
 
 
+def speech_cues(sh):
+    """独立工作台也只需本文件。镜内拍时码转换为段内时间。"""
+    pattern = (r'(?:(\d+(?:\.\d+)?)\s*[-–~]\s*(\d+(?:\.\d+)?)\s*[s秒]\s*[:：]?\s*)?'
+               r'(?:\{([^{}\n]+?["”])\s*\}|【([^【】\n]+?["”])\s*】|台词[：:]\s*([^【\n]+?["”])(?=。|$))')
+    for m in re.finditer(pattern, sh.get("text", "")):
+        speech = m[3] or m[4] or m[5]
+        if not re.search(r'[:：]\s*["“]', speech):
+            continue
+        a, b = sh["start"], sh["end"]
+        if m[1] and m[3]:
+            b = a + float(m[2])
+            a += float(m[1])
+        yield a, b, speech
+
+
 def build_html(d: dict) -> str:
     payload = {
         "meta": {"model": d["meta"]["模型版本"], "aspect": d["meta"]["画幅"],
@@ -646,7 +661,9 @@ def build_html(d: dict) -> str:
                  "built_at": datetime.now().strftime("%Y-%m-%d %H:%M")},
         "p0a": d["p0a"], "script": d["script"], "bible": d["bible"],
         "assets": d["assets"], "aprompts": d["asset_prompts"], "publish": d["publish"],
-        "segments": d["segments"], "warnings": d["warnings"], "extras": d["extras"],
+        "segments": [dict(seg, shots=[dict(sh, cues=list(speech_cues(sh))) for sh in seg["shots"]])
+                     for seg in d["segments"]],
+        "warnings": d["warnings"], "extras": d["extras"],
     }
     safe_json = (json.dumps(payload, ensure_ascii=False)
                  .replace("<", "\\u003c").replace(">", "\\u003e")
@@ -924,9 +941,8 @@ function exportSRT(){
   (D.segments||[]).forEach(seg=>{
     const off = seg.off || 0;
     (seg.shots||[]).forEach(sh=>{
-      const m = (sh.text||'').match(/台词：【([^】]+)】/);
-      if(m && !m[1].startsWith('无')){
-        lines.push(`${idx++}\n${fmtSrtTime(off + sh.start)} --> ${fmtSrtTime(off + sh.end)}\n${m[1]}\n`);
+      for(const [a,b,speech] of sh.cues||[]){
+        lines.push([idx++, fmtSrtTime(off+a) + " --> " + fmtSrtTime(off+b), speech, ""].join("\n"));
       }
     });
   });
@@ -964,9 +980,8 @@ def export_srt_text(data):
     for seg in data.get("segments", []):
         off = seg.get("off", 0)
         for sh in seg.get("shots", []):
-            m = re.search(r"台词：【([^】]+)】", sh.get("text", ""))
-            if m and not m.group(1).startswith("无"):
-                lines.append(f"{idx}\n{_fmt(off + sh['start'])} --> {_fmt(off + sh['end'])}\n{m.group(1)}\n")
+            for a, b, speech in speech_cues(sh):
+                lines.append(f"{idx}\n{_fmt(off + a)} --> {_fmt(off + b)}\n{speech}\n")
                 idx += 1
     return "\n".join(lines)
 
