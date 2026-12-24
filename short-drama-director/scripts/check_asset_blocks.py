@@ -99,6 +99,8 @@ def classify(title, body):
     判定顺序有讲究：**道具必须先判**——道具也是四格版式，正文里同样写「全图共 4 格」，
     若先判角色会把全部道具块误当角色，报出一串「缺五官/缺声纹」的假 FAIL。
     """
+    if "【无文字故事板】" in body or "【跨段动作衔接故事板】" in body:
+        return "跨段动作衔接故事板" if "【跨段动作衔接故事板】" in body else "无文字故事板"
     if any(k in title for k in ("场景母版", "正常单场景", "单场景母版", "单场景图")):
         return "场景母版"
     if "道具设定图" in body or "道具设定" in body or "道具" in title:
@@ -219,6 +221,15 @@ def check_block(number, title, body, kind):
         if re.search(r"双道具|道具合板|两件兵器|两件道具|合图展示|上下分列两件", title + _prp_pos):
             errors.append(f"A6-ONE-PROP {tag} 道具违反「一物一图」铁律（检出双道具/合板）——请拆分为独立单张道具设定图，防视频兵器互串")
 
+    if kind in ("无文字故事板", "跨段动作衔接故事板"):
+        count = re.search(r"全图共\s*(\d+)\s*格", body)
+        cells = re.findall(r"^第(\d+)格：\S", body, re.M)
+        if not cells or not count or list(map(int, cells)) != list(range(1, int(count[1]) + 1)):
+            errors.append(f"A9 {tag} 故事板格数与逐格说明不符")
+        if kind == "跨段动作衔接故事板" and len(cells) != 3:
+            errors.append(f"A9 {tag} 跨段动作衔接板须包含末态、起势和发展三格")
+        if "纯黑白线稿" not in body or "无文字" not in body:
+            errors.append(f"A9 {tag} 故事板缺纯黑白线稿或无文字约束")
     if kind == "未知":
         message = (f"A7 {tag} 块类型无法判定——正文含分格表述，但缺少模板标识字段"
                    "（场景写「母版/全图共 9 格」、角色写「全图共 4 格」、道具写「道具设定图」）")

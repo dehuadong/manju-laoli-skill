@@ -354,6 +354,17 @@ def self_test():
     for a, b, expected in cases:
         if bool(check_g7_g8_v76("", [("甲", a), ("乙", b)])[0]) != expected:
             print("FAIL self-test: G8-ENV", b); ok = 1
+    row = "角色甲；姿态=站立；表情=微笑；视线=门口；左手=托盘；右手=空手；动作=刚停步"
+    pair = "> 段1表演落点：" + row + "\n> 段2表演起点："
+    for value in ("站立", "微笑", "门口", "托盘", "空手", "刚停步"):
+        if not check_performance(pair + row.replace(value, "变化"), ["", ""])[0]:
+            print("FAIL self-test: G8-ACT", value); ok = 1
+    jump = pair + row.replace("站立", "落座") + "\n> 段2表演转场：抵达后入座"
+    for text, body, expected in [(pair + row, "", False), (pair, "", True),
+                                 (pair + row, "【站位声明】@角色乙（画面左）", True),
+                                 (jump, "", True), (jump, "环境转场：原因=换场；声音=脚步止", False)]:
+        if bool(check_performance(text, ["", body])[0]) != expected:
+            print("FAIL self-test: G8-ACT"); ok = 1
     if not ok:
         print('[+] gate_check self-test PASSED')
     return ok
@@ -559,6 +570,56 @@ def _find_engine():
 
 
 
+def check_performance(text, bodies):
+    """读取投喂代码框外的逐人交接记录，按段号与角色核对。"""
+    fails, warns = [], []
+    fields = ("姿态", "表情", "视线", "左手", "右手", "动作")
+    records = {}
+    for n, edge, actor, detail in re.findall(r"^> 段(\d+)表演(起点|落点)：([^；\n]+)；(.*)$", text, re.M):
+        key = (int(n), edge, actor.strip())
+        row = {}
+        for pair in detail.split("；"):
+            field, _, val = pair.partition("=")
+            if field in row or field not in fields or not val.strip():
+                fails.append(f"G8-ACT 段{n}{edge} {actor} 字段无效或重复：{field}")
+            row[field] = val.strip()
+        if key in records or not key[2] or not 1 <= int(n) <= len(bodies):
+            fails.append(f"G8-ACT 段{n}{edge} 角色记录重复或无效：{actor}")
+        for field in fields:
+            if not row.get(field):
+                fails.append(f"G8-ACT 段{n}{edge} {actor} 缺{field}")
+        records[key] = row
+    if not records and not re.search(r"^> 段\d+表演", text, re.M):
+        return [], ["G8-ACT 多段稿未附逐人表演交接记录，需人工核对末镜和首镜"]
+    for n, body in enumerate(bodies[1:], 1):
+        tag = f"G8-ACT 段{n}→{n+1}"
+        end = {a: v for (i, e, a), v in records.items() if i == n and e == "落点"}
+        start = {a: v for (i, e, a), v in records.items() if i == n+1 and e == "起点"}
+        if not end or not start:
+            fails.append(f"{tag} 缺表演落点或起点")
+        for line in re.findall(r"【站位声明】([^\n]+)", body):
+            for actor, pose in re.findall(r"@([^\s（@]+)（画面([^）]*)）", line):
+                if actor not in start:
+                    fails.append(f"{tag} 首帧角色{actor}缺起点")
+                    continue
+                for hand, other in (("左手", "右手"), ("右手", "左手")):
+                    value = start[actor].get(hand, "")
+                    if value and other + value in pose and hand + value not in pose:
+                        fails.append(f"{tag} {actor}的{hand}与站位声明相反")
+        reason = re.search(rf"^> 段{n+1}表演转场：(\S.*)$", text, re.M)
+        if reason and re.search(r"^环境转场：原因=[^；\n]+；声音=\S+", body, re.M):
+            continue
+        if reason:
+            fails.append(f"{tag} 表演转场缺对应环境转场")
+        for actor in sorted(end.keys() ^ start.keys()):
+            fails.append(f"{tag} {actor}未双向登记")
+        for actor in sorted(end.keys() & start.keys()):
+            for field in fields:
+                if end[actor].get(field) != start[actor].get(field):
+                    fails.append(f"{tag} {actor}的{field}不连续")
+    return fails, warns
+
+
 def check_g7_g8_v76(text, units=None):
     """V9.0.0-rev4 逐段空间交接硬检：
     - G7-MOUNT / G7-PENDING：多段稿挂载表 WARN 提醒
@@ -569,6 +630,9 @@ def check_g7_g8_v76(text, units=None):
     unit_list = list(units) if units else []
     if len(unit_list) > 1:
         bodies = [u[1] if isinstance(u, tuple) else str(u) for u in unit_list]
+        act_fails, act_warns = check_performance(text, bodies)
+        fails.extend(act_fails)
+        warns.extend(act_warns)
         # 老稿无记录时提示人工核对。启用记录后逐个切点比对，转场须说明声音处理。
         if not any(re.search(r"^环境(?:起点|落点|转场)[:：]", b, re.M) for b in bodies):
             warns.append("G8-ENV 多段稿未记录环境起落点，需核对相邻镜的时间、光影、天气、声音")
