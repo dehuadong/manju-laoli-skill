@@ -5187,7 +5187,7 @@ def _self_test():
     # ---- 70l) TIME_RE 第三形态 `N-N秒`（2026-10-14 用户裁定「更宽容」纳入）----
     # 病灶：打戏/玄幻分镜稿惯用 `0-3秒` 整数秒时码，旧 TIME_RE 只认 MM:SS 与 Xs-Ys
     #   → 整篇被当「无时间轴」，C1~C3/C10/C11b/C17~C25 **整套镜级判据静默失效**
-    #   （实测 storyboard-board-lite.md 只报一句"C1-C3 未识别到时间轴"）。
+    #   （实测 非投喂稿 只报一句"C1-C3 未识别到时间轴"）。
     # ⚠️ 但裸 `N~N秒` 在散文里极常见，无守卫会把说明文字当时码 → 散文污染整套逐镜判据。
     #   判别特征（实测全包得出）：真时码**紧写**（`0-3秒`），散文**带空格**（`前 1~2 秒`）。
     _tcode_cases = [
@@ -5884,7 +5884,7 @@ def cross_segment_alerts(text, model, mode, combat, c23,
 
 
 def finalize_checks(text, issues, warns, *, delivery=None, contract=False,
-                    allow_warn=False, director=None):
+                    allow_warn=False, director=None, base_dir=None):
     """渲染前统一最终判定；依赖故障不得视为检查通过。"""
     # ★审计补丁P1 修：旧版把任何 >1500 字带标题的文档都当「项目交付包」，于是一份**纯投喂稿**
     #   （只有【画幅风格】+镜行，没有 P0B/P1/P2/P3 阶段物料）会被一次误报 9 项契约缺失。
@@ -6227,13 +6227,14 @@ def finalize_checks(text, issues, warns, *, delivery=None, contract=False,
     _asset_elsewhere = bool(re.search(
         r"资产另册|资产提示词见|资产提示词分|出图提示词分|人物立绘提示词|场景提示词\.md", text))
     if _is_feed_unit and not _asset_elsewhere:
-        _has_ref = bool(re.search(r"@//chr/|@//scn/|@//prp/|@CHR-|@SCN-|@PRP-", text)) or bool(
+        _has_ref = bool(re.search(r"@//(?:chr|scn|prp|pos|stb|brg)/|@CHR-|@SCN-|@PRP-", text)) or bool(
             re.search(r"【(?:核心人物|场景资产)】[^\n]*（图\s*\d+", text))
         _has_body = bool(re.search(r"全图共\s*4\s*格|八格拼版|【五宫格内容分配】|【九宫格内容分配】|道具设定图", text))
+        _has_body |= bool(re.search(r"【变体母版】|\|\s*复用\s*\|\s*(?:本集|第\d+集)图\d+\s*\|", text))
         if _has_ref and not _has_body:
             warns.append(
                 "C34 引用资产但未附资产段：本稿引用了资产图号"
-                "（@//chr/ / @//scn/ / @//prp/ 挂载形态，或「@人名（图N）」「场景名（图N / 图M）」纯图号形态，"
+                "（六类全剧编码挂载形态，或「@人名（图N）」「场景名（图N / 图M）」纯图号形态，"
                 "含图号速查与素材接线单），但正文里没有任何资产提示词段"
                 "（无「全图共 4 格」/「【五宫格内容分配】」/「道具设定图」）。"
                 "按 SKILL「md 正文只放两样：资产提示词 + 分镜提示词」，资产应同稿交付；"
@@ -6252,8 +6253,8 @@ def finalize_checks(text, issues, warns, *, delivery=None, contract=False,
                 _sys.path.insert(0, _sdir)
             import audit_contract as ac
             ci, cw, _ = ac.audit_markdown(
-                text, mode="full", director=director, delivery=_delivery_eff)
-            warns.extend("C31 " + w for w in cw)
+                text, mode="full", director=director, delivery=_delivery_eff, base_dir=base_dir)
+            warns.extend("C31 " + w for w in cw if not w.endswith(" 不适用"))
             if contract or _delivery_eff is not None:
                 issues.extend("C31 " + i for i in ci)
             elif ci:
@@ -6325,11 +6326,22 @@ def main():
         # utf-8-sig：容忍 Windows 记事本/PowerShell 写出的带 BOM 文件（否则首行字段名（如 subject_definitions: / 【画幅风格】）识别失败）
         with open(files[0], encoding="utf-8-sig") as source:
             text = source.read()
+        if "[分集接线单](" in text or str(files[0]).endswith(("02_素材接线单.md", "04_分镜投喂提示词.md")):
+            try:
+                from check_locks import feed_config
+                cfg = feed_config(files[0], text, opt("--model"), aspect)
+                if cfg:
+                    model, aspect = cfg["model"], cfg["aspect"]
+                    delivery = delivery or "agent-bundle"
+                from episode_assets import resolve_episode
+                text = resolve_episode(files[0], text)
+            except (ValueError, OSError) as error:
+                print(f"[-] {error}")
+                sys.exit(1)
     except UnicodeDecodeError:
         print(f"[-] 文件非 UTF-8 文本：{files[0]}"); sys.exit(2)
     except OSError as e:
         print(f"[-] 读取失败：{e}"); sys.exit(2)
-    aspect = opt("--aspect")
     if aspect and not re.match(r"^\d+\s*[:：]\s*\d+$", aspect.strip()):
         print("[-] --aspect 形如 16:9 / 9:16 / 21:9（B 锁画幅一致性比对，C6b）"); sys.exit(2)
     if not _looks_like_feed(text):
@@ -6402,7 +6414,8 @@ def main():
         issues, warns, stats = validate(text, model, opt("--mode", "new"), combat, c23,
                                         style_source, aspect, plugin=plugin, state_data=state_data)
     finalize_checks(text, issues, warns, delivery=delivery, contract="--contract" in argv,
-                    allow_warn="--allow-warn" in argv, director=style_source)
+                    allow_warn="--allow-warn" in argv, director=style_source,
+                    base_dir=os.path.dirname(os.path.abspath(files[0])))
     if "--json" in argv:
         print(json.dumps({"issues": issues, "warnings": warns, "stats": stats,
                           "combat_checked": _combat_on(text, combat),

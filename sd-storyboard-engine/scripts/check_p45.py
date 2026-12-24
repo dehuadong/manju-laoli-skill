@@ -15,7 +15,7 @@
       [--self-test]
 
 规则码：
-  P450 文件命名（须以 -预演故事板.md 结尾）                        WARN
+  P450 文件命名（分集使用 故事板/预演故事板.md）                        WARN
   P451 段结构：缺「本段要验什么 / 风险提示 / 故事板提示词 / 看图先看这三点」  ERROR
   P452 格数：声明（N 格）与实际「第 k 格」数量/编号不一致              ERROR
   P453 六问：每格缺项（谁在哪/朝哪/看哪/做什么/镜头在哪/光从哪来）      ERROR(缺≥2) / WARN(缺1)
@@ -44,10 +44,11 @@ PLACEHOLDERS = ["同上", "见上", "省略", "略过", "TBD", "待补", "此处
 SIX = {
     "谁在哪": ["在", "站", "坐", "靠", "蹲", "躺", "位于", "门口", "窗边", "桌", "床边", "角落", "中央"],
     "朝哪": ["朝", "面向", "背对", "侧对", "转身", "正对", "侧身"],
-    "看哪": ["看", "望", "盯", "视线", "目光", "注视", "抬眼"],
+    "看哪": ["看", "望", "盯", "视线", "目光", "注视", "抬眼", "垂眼", "眼神", "眼睛", "眼落", "眼已抬"],
     "做什么": ["走", "跑", "推", "拉", "抓", "握", "抬", "低", "伸", "转", "拿", "放", "撞", "挡",
               "冲", "退", "停", "抱", "扶", "开", "关", "递", "接", "笑", "哭", "皱眉", "咬牙",
-              "挥手", "回头", "俯身", "俯下", "起身"],
+              "挥手", "回头", "俯身", "俯下", "起身", "托", "扣住", "夹回", "搭在", "收拢", "眯眼", "轻点", "摇头", "收窄",
+             "收回", "压纸", "挑起", "拱在", "吸气", "挑眉"],
     "镜头在哪": ["镜头", "机位", "视平线", "俯拍", "仰拍", "俯视", "平视", "近景", "中景", "特写",
                "全景", "远景", "过肩", "正拍", "侧拍"],
     "光从哪来": ["光", "光源", "灯", "月光", "日光", "窗光", "逆光", "侧光", "顶光", "底光",
@@ -103,8 +104,8 @@ def prompt_block(segment_body):
 def check_text(text, path="", expected_segments=None, m2=False, feed_text=None):
     errors, warns, stats = [], [], {}
 
-    if path and not os.path.basename(path).endswith("-预演故事板.md"):
-        warns.append("P450 文件名未以 `-预演故事板.md` 结尾")
+    if path and os.path.basename(path) != "预演故事板.md" and not os.path.basename(path).endswith("-预演故事板.md"):
+        warns.append("P450 分集请使用 `故事板/预演故事板.md`")
 
     segments = split_segments(text)
     stats["segments"] = len(segments)
@@ -316,7 +317,24 @@ def main(argv):
         print(f"[-] 读取失败：{exc}")
         return 2
 
+    from pathlib import Path
+    home = Path(path).resolve().parent.parent
+    director = home / "03_导演分镜.md"
+    if director.is_file() and feed_text is None and (home / "04_分镜投喂提示词.md").is_file():
+        feed_text = (home / "04_分镜投喂提示词.md").read_text(encoding="utf-8-sig")
     errors, warns, stats = check_text(text, path, expected, "--m2" in argv, feed_text)
+    if director.is_file() and Path(path).name == "预演故事板.md":
+        root = Path(__file__).resolve().parents[2]
+        sys.path[:0] = [str(root / "short-drama-director/scripts"), str(root / "sd-feed-engine/scripts")]
+        try:
+            from audit_contract import _segments, frame_rows, check_preview_frames
+            from gate_check import parse_shots
+            check_preview_frames(text, [frame_rows(body, parse_shots(body), n) for n, (_, body)
+                                        in enumerate(_segments(director.read_text(encoding="utf-8-sig")), 1)])
+        except (ImportError, OSError, ValueError) as exc:
+            errors.append(f"P45B {exc}")
+        finally:
+            del sys.path[:2]
     print(f"[i] {os.path.basename(path)} · 段 {stats.get('segments', 0)}")
     for warning in warns:
         print("[!] WARN: " + warning)

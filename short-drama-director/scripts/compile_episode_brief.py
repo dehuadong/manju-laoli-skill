@@ -131,7 +131,7 @@ SCENE_SPECS = {
 }
 
 MODE_SPECS = {
-    "M1": "默认 M1（编号占位+接线单）：主档同步交付角色/场景/道具出图提示词、投喂 `@CHR/@SCN/@PRP（参考图N）` 与文末《素材接线单》，不索要成品图。",
+    "M1": "默认 M1（编号占位+接线单）：先查全剧资产索引，P2 写 02_素材接线单.md，P2.5 只在素材资产目录维护新建与变体卡，复用直接链接。P4 使用当集图号，不索要成品图。",
     "M0": "M0 纯文字模式：不使用 `图N` 编号与接线单，改用文字外观锚定锁保持跨镜一致。",
     "M2": "M2 已出图核验模式：基于用户已登记资产图册核验编号与视觉一致，仅在确实看过图时做图像级核验断言。",
 }
@@ -187,11 +187,12 @@ def compile_brief(
     duration: int = 90,
     episode: str = "未命名剧集·第01集",
     max_chars: int = DEFAULT_MAX_CHARS,
+    config=None,
 ) -> str:
     if model not in MODEL_SPECS:
         raise ValueError(f"不支持的 --model: {model}（仅支持 2.6 / 2.5 / 2.0）")
-    if aspect not in ("16:9", "9:16"):
-        raise ValueError(f"不支持的 --aspect: {aspect}（仅支持 16:9 / 9:16）")
+    if aspect not in ("16:9", "9:16", "21:9"):
+        raise ValueError(f"不支持的 --aspect: {aspect}（仅支持 16:9 / 9:16 / 21:9）")
     if seam not in SEAM_SPECS:
         raise ValueError(f"不支持的 --seam: {seam}（仅支持 hardcut / freeze）")
     if model == "2.0" and seam == "freeze":
@@ -215,11 +216,18 @@ def compile_brief(
     seg_len = min(seg_len, mspec["max_seg"])
     seg_count = max(1, math.ceil(duration / seg_len))
     multi_seg = seg_count > 1
+    if config:
+        multi_seg = config["multi"]
+        times = config["times"]
+        if times:
+            if any(not 0 < n <= mspec["max_seg"] for n in times):
+                raise ValueError("分段超出当前模型时长范围")
+            seg_count, seg_len = len(times), int(max(times))
 
     p0_redlines = extract_p0_redlines()
     style_title, style_body = extract_style_card(style)
 
-    aspect_cn = "16:9 横屏" if aspect == "16:9" else "9:16 竖屏"
+    aspect_cn = aspect + (" 竖屏" if aspect == "9:16" else " 横屏")
     seam_line = sspec["label"] if multi_seg else "单段直出（无需跨段段缝）"
     seam_rules_md = (
         "\n".join(f"- {r}" for r in sspec["rules"]) + (f"\n- {seam_note_extra}" if seam_note_extra else "")
@@ -278,13 +286,29 @@ def compile_brief(
 ```
 
 ## 七、两步走交付协议（创作与纠错分离）
-1. **第一遍（导演创作）**：紧盯上方「节奏时钟 + 全景全员入画 + 活人口语 + 视觉动作」，先写出完整一集主档 `.md`。
+1. **第一遍（导演创作）**：紧盯上方「节奏时钟 + 全景全员入画 + 活人口语 + 视觉动作」，先写出本集 `04_分镜投喂提示词.md`，链接 `[分集接线单](02_素材接线单.md)`，不另写视频段落副本。
 2. **第二遍（代码硬机检 + 定点修）**：写完立刻执行下方命令，只照 `FAIL` 报错定点修改，直到 `FAIL=0` 再进视频生成：
 ```bash
-python3 short-drama-director/scripts/validate_prompt.py <本集主档.md> --model {model} --combat {cspec['validate_flag']} --aspect {aspect} --compact
-python3 sd-feed-engine/scripts/gate_check.py <本集主档.md> --model {model} --mode {mode}
+python3 short-drama-director/scripts/validate_prompt.py 04_分镜投喂提示词.md --model {model} --combat {cspec['validate_flag']} --aspect {aspect} --compact
+python3 sd-feed-engine/scripts/gate_check.py 04_分镜投喂提示词.md --model {model} --mode {mode}
 ```
 """
+    if config:
+        values = config["values"]
+        plan = config["plan"]
+        if times:
+            timing = "、".join(f"{n:g}" for n in times)
+            brief = re.sub(r"建议 `[^`]+` ≈ `[^`]+`", f"共 {sum(times):g} 秒，{len(times)} 段依次为 {timing} 秒", brief)
+        if "八格" in values["板式"]:
+            brief = re.sub(r"角色四格板一律 .*?；道具默认", "角色按已选八格模板；道具默认", brief)
+        brief = brief.replace("## 二、出稿前", f"""- 立项版本 {config['version']}，分集覆盖 { '、'.join(config['overrides']) or '无' }
+- 板式 {values['板式']}，场景 {values['场景方案']}，故事板 {values['故事板']}
+- 时长策略 {config.get('strategy') or '旧版待核'}，台词权限 {config.get('permission') or '未授权改词'}。仅 P1 可按权限改词，P3/P4 逐字承接回签稿。
+- 保护记录 {config.get('protections', [])}。语义与揭示时点人工复核。
+- 本集要求 {config['notes']}
+{config['rules'].strip()}
+
+## 二、出稿前""")
     brief = brief.strip() + "\n"
     if len(brief) > max_chars:
         raise ValueError(f"编译产物超预算：{len(brief)} 字 > 上限 {max_chars} 字")
@@ -337,6 +361,7 @@ def main() -> int:
     ap.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS, help="输出字符硬上限（默认 6000）")
     ap.add_argument("--out", default="", help="输出文件路径（留空则打印到 stdout）")
     ap.add_argument("--self-test", action="store_true", help="运行内置多锁组合自测")
+    ap.add_argument("--plan", type=Path, help="分集立项路径，按全剧凭证及本集覆盖编译")
     args = ap.parse_args()
 
     if args.self_test:
@@ -359,7 +384,7 @@ def main() -> int:
         locks = st.get("locks", {})
         if locks.get("model") in MODEL_SPECS:
             kw["model"] = str(locks["model"])
-        if locks.get("aspect") in ("16:9", "9:16"):
+        if locks.get("aspect") in ("16:9", "9:16", "21:9"):
             kw["aspect"] = str(locks["aspect"])
         if str(locks.get("seam", "")) in ("1", "hardcut"):
             kw["seam"] = "hardcut"
@@ -368,7 +393,31 @@ def main() -> int:
         if locks.get("mode") in MODE_SPECS:
             kw["mode"] = str(locks["mode"])
 
-    brief = compile_brief(**kw)
+    if args.plan:
+        from check_locks import episode_config, _field, PLAN
+        try:
+            if args.plan.name != PLAN or args.json_state:
+                raise ValueError("--plan 仅接受分集立项，不能混用 --json-state")
+            cfg = episode_config(args.plan)
+            local = cfg["plan"]
+            if cfg.get("permission") and _field(local, "剧本状态", True) == "待确认":
+                raise ValueError("剧本待确认，不编译下游投喂指令")
+            cfg["notes"] = _field(local, "本集要求", True) or "按剧本执行"
+            duration = sum(cfg["times"]) or int(_field(local, "预计秒数"))
+            params = {k: cfg[k] for k in ("model", "aspect", "seam", "style", "mode")}
+            params.update(duration=duration, episode=cfg["title"], combat=_field(local, "动作强度"),
+                          scene_type=_field(local, "场景类型"))
+            for key, value in params.items():
+                flag = "--" + key.replace("_", "-")
+                if any(arg.split("=")[0] == flag for arg in sys.argv[1:]) and kw[key] != value:
+                    raise ValueError(flag + " 与立项冲突，请登记分集差异")
+            kw.update(params, config=cfg)
+        except (OSError, ValueError) as error:
+            ap.error(str(error))
+    try:
+        brief = compile_brief(**kw)
+    except ValueError as error:
+        ap.error(str(error))
     if args.out:
         out_p = Path(args.out)
         out_p.parent.mkdir(parents=True, exist_ok=True)

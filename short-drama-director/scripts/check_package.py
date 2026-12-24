@@ -93,8 +93,8 @@
        （根因：`SET_STATE` 只管场景 / 换装只解决跨造型 / 穿戴物被写成「固定不可变更」
          → **无优先级声明 → 模型【叠加】而非【替换】**）
 [E*35] Agent 系统性修复域（2026-10-15 · 治「大模型修复留下的修A漏B」）：
-       ◔ ① **小数秒口径 `MM:SS.s`**：`build_board_lite.to_seconds` 的 `int(s)` 曾把 `00:10.5` 抛 ValueError
-         并**静默丢镜**（实测《盐枭劫》稿 17 镜只出 10 镜 = 丢 41%；看板与 SRT/CSV/JSON 三导出时间轴出现 7 秒空洞、
+       ◔ ① **小数秒口径 `MM:SS.s`**：`export_timeline.to_seconds` 的 `int(s)` 曾把 `00:10.5` 抛 ValueError
+         并**静默丢镜**（实测《盐枭劫》稿 17 镜只出 10 镜 = 丢 41%；SRT/CSV/JSON 三导出时间轴出现 7 秒空洞、
          CLI 零告警）；同一病因的 `fr / 100.0` 把 `.5` 算成 0.05s，脚本内共 **5 处副本**
          → 三脚本统一「按小数位数换算」+ 丢镜安全网（对账「原文带时码行数 vs 已解析镜数」）+ 四处 self-test 回归锁
        ◔ ② **C30c/C30d 触发门**：原只认显式 `--plugin real|xuanhuan|combat`，默认 `auto` 下整组静默不跑，
@@ -122,7 +122,7 @@ import subprocess
 import warnings
 
 VERSION = "9.0.0"
-EXPECTED_REFS = 55   # 递归计数（40 份顶层规则库 + style-bible 8 份）。⚠️ 注意：SKILL.md 对外统一声明「49 份规则库」（递归口径）。2026-10-22 新增 blooper-prevention-playbook.md（成片穿帮防治军规）后由 50 升至 51；2026-10-24 新增 crowd-behavior-direction.md 升到 52；2026-11-03 P13 剥离 H3 支线（h3-adapter.md 独立成包）回落至 51。
+EXPECTED_REFS = 54   # 46 份顶层规则库 + style-bible 8 份
 SUB_SKILLS = [
     "sd-decision-engine", "sd-recon-engine", "sd-script-engine",
     "sd-asset-engine", "sd-storyboard-engine", "sd-combat-engine", "sd-xuanhuan-engine",
@@ -417,7 +417,7 @@ check(f"scripts/ 全部 {len(py_files)} 个脚本可编译", not _compile_fail, 
 # ★ 语法告警门（2026-10-16 补 · 沿革见 CHANGELOG）
 # 交付脚本每次运行都会把 SyntaxWarning（如非法转义序列 "\["）打到**用户终端**，
 # 属交付件噪声；且未来 Python 版本将把非法转义序列升为 SyntaxError → 直接崩。
-# 历史病灶：本文件内探测 build_board_lite.py 的字符类片段 `[\[【]?` 未加 raw 前缀，
+# 历史病灶：本文件内探测 export_timeline.py 的字符类片段 `[\[【]?` 未加 raw 前缀，
 # 每次跑必打 `SyntaxWarning: invalid escape sequence '\['`；已改为 r"..." 写法。
 _sw, _npy = [], 0
 for _r_sw in suite_roots():
@@ -558,8 +558,8 @@ check("㉓ 故事板图含 CLEAN_GRID 干净版 + 出口帧=下段入口帧 + �
       "CLEAN_GRID" in sbs and "TECHNICAL_ANNOTATED" in sbs
       and ("出口帧 = 下段入口帧" in sbs or "出口】面板 = 下段" in sbs or "出口帧" in sbs)
       and "面板边界" in sbs)
-check("㉓ 故事板图声明与五宫格场景图/HTML 看板/15 格 PREVIS 四者互不替代",
-      "五宫格场景图" in sbs and "storyboard-board-lite" in sbs)
+check("㉓ 故事板图声明与五宫格场景图/15 格 PREVIS 三者互不替代",
+      "五宫格场景图" in sbs and "PREVIS" in sbs)
 check("㉓ sd-storyboard-engine SKILL 挂线故事板图（章节 + 规则库索引 + 契约）",
       bool(sbe) and "storyboard-sheet-template.md" in read(os.path.join(sbe, "SKILL.md"))
       and "故事板图" in read(os.path.join(sbe, "SKILL.md")))
@@ -641,7 +641,7 @@ check("㉕ sd-qc-engine 一致性门按形态改判 + 明确「没有图片不�
       "asset-delivery-modes.md" in _sqe and "没有图片" in _sqe)
 
 check("㉕-b 用户口语别名「参考图方案」在位（总控确认卡 + 权威文件 + README）",
-      "参考图方案" in skill and "参考图方案" in _ade and "参考图方案" in read(os.path.join(PKG, "README.md")))
+      "参考图方案" in skill and "参考图方案" in _ade and "参考图方案" in readme)
 check("◓15b D 锁编号已统一（① 换机位硬切 首选 / ② 尾帧定格承接）且无旧编号残留",
       ("**① 换机位硬切（首选推荐" in skill) and ("**② 尾帧定格承接" in skill)
       and ("① 末帧定格承接" not in skill) and ("**② 换机位硬切" not in skill))
@@ -1102,7 +1102,7 @@ check("㊱ 去遗留后零断链（总控/子技能两侧入链点均已改指�
       "残留: " + "; ".join(_dangling))
 check("㊱ 计数口径同步（SKILL 声明 == EXPECTED_REFS · 元规则四）",
       "45 份" not in skill and "36 份" not in skill and "37 份" not in skill
-      and "38 份" not in skill and f"{EXPECTED_REFS} 份规则库" in skill and EXPECTED_REFS == 55)
+      and "38 份" not in skill and f"{EXPECTED_REFS} 份规则库" in skill and EXPECTED_REFS == 54)
 check("㊲ M1 出图提示词配套纪律（asset-delivery-modes §4.4 · 2026-10-09 用户实测退回）",
       "出图提示词配套纪律" in _ade and "全套 P2.5 出图提示词" in _ade
       and "character-portrait-templates.md" in _ade and "scene-grid-template.md" in _ade
@@ -1538,7 +1538,7 @@ check("ㆂ 互锁⑦：camera-transitions-6types.md 指认本库为「扩写 + �
 check("ㆂ 互锁⑧：README 文件清单登记 creative-transition-library 行 + D 锁口径四选一",
       "| 衔接 | `creative-transition-library` |" in read(os.path.join(BASE, "README.md")))
 check("ㆂ 互锁⑨：计数口径同步（SKILL 声明 == EXPECTED_REFS · 元规则四）——本库入包后 SKILL 声明须同步",
-      f"{EXPECTED_REFS} 份规则库" in skill and EXPECTED_REFS == 55
+      f"{EXPECTED_REFS} 份规则库" in skill and EXPECTED_REFS == 54
       and "45 份" not in skill and "37 份" not in skill and "38 份" not in skill)
 check("ㆂ 互锁⑩：必查清单登记第 33 项「技巧型转场（D 锁 ④）」（按需 · 非每段必用）",
       "| 33 | **技巧型转场（D 锁 ④）**" in read(os.path.join(refs_dir, "prompt-feeding-checklist.md")))
@@ -1768,8 +1768,9 @@ check("㊼ 互锁①：总控 §〇 首段写明「多段任务」判定式（�
       "目标成片时长 ÷ A 锁单段上限 > 1" in skill and "多段任务，D 锁必锁" in skill)
 check("㊼ 互锁②：判定时点锁死在 P0 立项期（禁以「剧本阶段 / 分镜层」为由推迟）",
       "判定时点 = P0 立项锁定期" in skill and "阶段论 = 漏锁事故的直接成因" in skill)
-check("㊼ 互锁③：开场 8 项必选锁同批锁完铁律在案（可分批弹出，但任一批未锁完禁进 P1）",
-      "开场 8 项必选锁须在同一锁定期内一次性锁完" in skill
+check("㊼ 互锁③：开场 10 项必选锁同批锁完铁律在案（可分批弹出，但任一批未锁完禁进 P1）",
+      "开场 10 项必选锁须在同一锁定期内一次性锁完" in skill
+      and all(k in skill for k in ("每集时长策略", "台词改编权限", "关键台词保护"))
       and "任一批未锁完禁止进入 P1" in skill)
 check("㊼ 互锁④：判定式三处同源（§〇 首段 + 〇节摘要句 + D 锁节，防单点漂移）",
       skill.count("目标成片时长 ÷ A 锁单段上限 > 1") >= 3)
@@ -1803,18 +1804,12 @@ _slp = read(os.path.join(BASE, "references", "style-bible", "style-lock-protocol
 _readme_top = read(os.path.join(BASE, "README.md"))
 _sae_skill = read(os.path.join(PKG, "sd-asset-engine", "SKILL.md"))
 _sfe_skill = read(os.path.join(PKG, "sd-feed-engine", "SKILL.md"))
-_bs_src = read(os.path.join(BASE, "scripts", "board_studio.py"))
-check("◆1：C 锁旧口子已清零且已退休并由迷你工作台接管（SKILL + model-adapters 同源）",
+check("◆1：C 锁旧口子已清零且已退休（SKILL + model-adapters 同源）",
       "C·交付形态未指定时默认" not in skill
       and "未指定默认 ③" not in skill
       and "未指定默认 ③" not in _mdl_adp
       and "已取消 C 交付形态前置锁" in skill
       and "已取消 C 交付形态前置锁" in _mdl_adp)
-_bs_has_exports = (
-      ("/api/export_markdown" in _bs_src and "/api/export_static_html" in _bs_src)
-      or ("_boot_studio()" in _bs_src and "_SIG" in _bs_src)
-)
-check("◆2：迷你工作台内置一键导出 MD 文档与带图离线看板（含源码版或保护封装版）", _bs_has_exports)
 check("◆3：I 锁旧口子已清零（禁「可默认值锁」），新性质「必弹卡锁」两处同源",
       "可默认值锁" not in skill and "可默认值锁" not in _slp
       and "必弹卡锁" in skill and "必弹卡锁" in _slp
@@ -1838,17 +1833,16 @@ _dlv26 = read(os.path.join(BASE, "references", "asset-delivery-modes.md"))
 _spa26 = read(os.path.join(BASE, "references", "asset-spatial-ledger.md"))
 _amr26 = read(os.path.join(PKG, "sd-feed-engine", "references", "asset-mapping-and-rules.md"))
 _sst26 = read(os.path.join(PKG, "sd-storyboard-engine", "references", "storyboard-sheet-template.md"))
-check("◇1：asset-delivery-modes 的「新稿一律写」清单已含道具（旧「@人名 / @场景名」两类写法不再裸现）",
-      "@人名` / `@场景名` / `@道具名`" in _dlv26
-      and "新稿一律写 `@人名` / `@场景名`**" not in _dlv26)
+check("◇1：六类资产在交付规范中具有独立编码和文件名",
+      all(f"|{kind}-NNN|@//{kind.lower()}/NNN|{kind.lower()}-NNN_名称.md|" in _dlv26
+          for kind in ("CHR", "SCN", "PRP", "POS", "STB", "BRG")))
 check("◇2：三族锚点同源（asset-spatial-ledger 声明 @CHR/@SCN/@PRP）",
       "@CHR/@SCN/@PRP 属性" in _spa26)
-check("◇3：七段式权威 + 投喂引擎 + 故事板层三处同步（骨架含 @PRP- · 锚定纪律章节在案 · 道具锚定句式落地）",
-      "【场景资产】@SCN-xxx（参考图N）" in _mdl_adp and ";@PRP-xxx" in _mdl_adp.replace("；", ";")
+check("◇3：场景资产栏包含道具，全剧编码与本集图号在投喂和故事板模板一致",
+      "【场景资产】@//scn/NNN" in _mdl_adp and "@//prp/NNN" in _mdl_adp
       and "道具锚定纪律（" in _mdl_adp and "治「道具无 @ 位」" in _mdl_adp
-      and "@PRP-道具名（外观以道具参考图锁定；状态" in _sfe_skill
-      and "@PRP-道具名（外观以道具参考图锁定；状态" in _amr26
-      and "@PRP-" in _sst26)
+      and all("@//prp/NNN 道具名（图M）" in doc for doc in (_sfe_skill, _amr26, _sst26))
+      and all(f"@//{kind}/NNN" in _sst26 for kind in ("stb", "brg")))
 
 # ------------------------------------------------- [E*27] 特写占比与分镜字段完整性域
 section("[E*27] 特写占比与分镜字段完整性域（2026-10-13 项目体检修复）")
@@ -2139,7 +2133,7 @@ check("◑14 C19e 禁止项有段界（非贪婪 + 截止下一个【栏位标�
       "C19e 仍贪婪吞到文末")
 # ◑15 TIME_RE 第三形态 `N-N秒`（2026-10-14 用户裁定「更宽容」纳入）：
 #   打戏/玄幻稿惯用 `0-3秒` 整数秒时码，旧 TIME_RE 只认 MM:SS 与 Xs-Ys → 整篇被当
-#   「无时间轴」，C1~C3/C10/C11b/C17~C25 整套镜级判据静默失效（实测 storyboard-board-lite.md
+#   「无时间轴」，C1~C3/C10/C11b/C17~C25 整套镜级判据静默失效（实测 非投喂稿
 #   只报一句"C1-C3 未识别到时间轴"）。但裸 `N~N秒` 散文极常见 → 必须带守卫 + 紧写判别。
 _vp_txt = read(vp)
 # 取 TIME_RE 定义块（从 `TIME_RE = re.compile` 到本块结束 `re.I)`）做局部断言，防全文误命中
@@ -2287,21 +2281,21 @@ check("◓4 C30 外挂指纹与交接探针四处互锁（validate_prompt / 机�
 
 # ◓5 第四招与多段逐段化全链路闭环（防「修A漏B」）：
 #    - _c27_shot_span 复用 parse_time_ranges（不硬编码 MM:SS）
-#    - gate_check.py 与 build_board_lite.py 均兼容 N-N秒 与全角【镜头N】
+#    - gate_check.py 与 export_timeline.py 均兼容 N-N秒 与全角【镜头N】
 #    - machine-check-manual.md §八 不再写「TIME_RE ❌ 不识别 0-3秒」
 #    - validate_seedance_segment_map.py 兼容 SEEDANCE_2_5 (30s)
 _gc_txt = read(os.path.join(PKG, "sd-feed-engine", "scripts", "gate_check.py"))
-_bbl_txt = read(os.path.join(BASE, "scripts", "build_board_lite.py"))
+_timeline_txt = read(os.path.join(BASE, "scripts", "export_timeline.py"))
 _vssm_txt = read(os.path.join(PKG, "sd-qc-engine", "scripts", "validate_seedance_segment_map.py"))
-check("◓5 跨脚本时间轴与逐段化闭环（_c27_shot_span / gate_check / build_board_lite / 手册§八 / 2.5分段门）",
+check("◓5 跨脚本时间轴与逐段化闭环（_c27_shot_span / gate_check / export_timeline / 手册§八 / 2.5分段门）",
       "parse_time_ranges(line)" in _vp3
       and "GC_TIME_RE" in _gc_txt and "GC_SHOT_NO_RE" in _gc_txt
-      and r"[\[【]?" in _bbl_txt
+      and r"[\[【]?" in _timeline_txt
       and "❌ **不识别**" not in _mcm2
       and "SEEDANCE_2_5" in _vssm_txt)
 
 # ------------------------------------------------- [E*33] 四大进阶进化能力互锁域（2026-10-14 架构升级）
-section("[E*33] 四大进阶进化能力互锁域（sd_core / slice_context / compile_feed / 拉片诊改与看板三导出）")
+section("[E*33] 四大进阶进化能力互锁域（sd_core / slice_context / compile_feed / 拉片诊改与时间线导出）")
 
 # ◓6 进化一：sd_core.py 公共解析与状态台账内核存在且自测通过，validate_prompt 支持 --state 对账
 _sd_core_p = os.path.join(BASE, "scripts", "sd_core.py")
@@ -2334,13 +2328,13 @@ check("◓9 多模态拉片诊改协议在案（quality-gate-review.md §四 12 
       and "/拉片诊改" in _master
       and "单组时长突破 15 秒" not in _qgr_txt)
 
-# ◓10 进化四（下）：build_board_lite.py 支持一键导出 SRT 字幕 / 剪辑时间线 CSV / API 载荷 JSON 且 --self-test 通过
-_bbl_p = os.path.join(BASE, "scripts", "build_board_lite.py")
-_r_bbl = subprocess.run([sys.executable, _bbl_p, "--self-test"], capture_output=True, text=True) if os.path.isfile(_bbl_p) else None
-check("◓10 build_board_lite.py 支持一键导出 SRT/CSV/JSON 且 --self-test 通过",
-      _r_bbl is not None and _r_bbl.returncode == 0 and "PASSED" in (_r_bbl.stdout or "")
-      and all(k in _bbl_txt for k in ("exportSRT()", "exportTimelineCSV()", "exportPayloadJSON()", "--export-srt", "--export-csv")),
-      (_r_bbl.stdout or _r_bbl.stderr) if _r_bbl else "build_board_lite 自测失败")
+# ◓10 进化四（下）：export_timeline.py 支持导出 SRT 字幕 / 剪辑时间线 CSV / API 载荷 JSON 且 --self-test 通过
+_timeline_p = os.path.join(BASE, "scripts", "export_timeline.py")
+_r_timeline = subprocess.run([sys.executable, _timeline_p, "--self-test"], capture_output=True, text=True) if os.path.isfile(_timeline_p) else None
+check("◓10 export_timeline.py 支持导出 SRT/CSV/JSON 且 --self-test 通过",
+      _r_timeline is not None and _r_timeline.returncode == 0 and "PASSED" in (_r_timeline.stdout or "")
+      and all(k in _timeline_txt for k in ("--export-srt", "--export-csv", "--export-json")),
+      (_r_timeline.stdout or _r_timeline.stderr) if _r_timeline else "export_timeline 自测失败")
 
 # ------------------------------------------------- [E*34] Lubezki×Deakins 物理运镜·光学锁焦·解剖微表·阴面取景融合域（2026-10-14 粉丝 shotlist-builder 吸收）
 section("[E*34] Lubezki×Deakins 物理运镜·光学锁焦·解剖微表·阴面取景融合域（shotlist-builder 四大绝活吸收）")
@@ -2386,9 +2380,8 @@ _spb = read(os.path.join(_sb_dir, "style-prefix-blocks.md"))
 check("◓16 影调美术卡库（24 张 · 6 大赛道 × 4 细分）全量在位且零运镜/零帧率/零 PERFORMANCE 污染",
       all(k in _dpl and k in _spb for k in ("清俊古风国漫3D", "东方奇幻仙侠国漫3D", "暗黑诡修国漫3D", "冷峻暗黑武侠实拍", "都市轻喜明快实拍", "低照度规则怪谈实拍", "3D盲盒潮玩手办"))
       and "【PERFORMANCE" not in _spb and "96fps" not in _spb and "120fps" not in _spb and "60fps" not in _spb)
-_sbl_txt = read(os.path.join(BASE, "references", "storyboard-board-lite.md"))
-check("◓17 看板契约与 model-adapters 已清除「不另写文字描述/P2.5空壳占位」误导并强制挂接 sd-asset-engine 三模板",
-      "character-portrait-templates.md" in _sbl_txt and "scene-grid-template.md" in _sbl_txt and "prop-template.md" in _sbl_txt
+check("◓17 资产交付规范挂接三类提示词模板，模型适配保留文字描述",
+      all(name in _ade for name in ("character-portrait-templates.md", "scene-grid-template.md", "prop-template.md"))
       and "不另写文字描述" not in _mdl_adp)
 check("◓18 运镜动静随剧情自然发生锁：废除「其余镜头一律写固定」死名额 + C18j非打戏放宽至0.85防误杀",
       "其余镜头一律写固定" not in _cam_sys
@@ -2399,6 +2392,15 @@ check("◓19 全流程交付契约与权威源核销器 audit_contract.py 在位
       _r_ac is not None and _r_ac.returncode == 0 and "PASSED" in (_r_ac.stdout or "")
       and "C31" in _vp3 and "audit_contract.py" in _master,
       (_r_ac.stdout or _r_ac.stderr) if _r_ac else "缺失 audit_contract.py")
+check("分集立项、动态编译、凭证与核销入口完整",
+      all(token in read(os.path.join(BASE, "scripts", script)) for script, token in (
+          ("check_locks.py", "def episode_config("), ("compile_episode_brief.py", "--plan"),
+          ("validate_prompt.py", "feed_config("), ("audit_contract.py", "episode_config(")))
+      and "全剧与分集的立项边界" in skill and "episode_report(" in read(os.path.join(BASE, "scripts", "run_stage.py")))
+check("分集 P3 与 FULL 联合核销入口和契约注册表",
+      all(k in read(os.path.join(BASE, "scripts", "run_stage.py")) for k in ('"P3"', '"FULL"', '"full-project"'))
+      and "contract_errors(CONTRACT_ITEMS_FULL)" in read(os.path.join(BASE, "scripts", "audit_contract.py"))
+      and "CONTRACT_ITEMS_FULL" in skill and "full-project" in skill)
 check("◓20 全能参考极简 @ 铁律（禁二次介绍外观 C26e）+ 随身道具全程 @ 跟随铁律（C26f）在案且互锁",
       "C26e" in _vp3 and "C26f" in _vp3 and "严禁在后面二次介绍" in _mdl_adp and "随身道具全程 @ 跟随铁律" in _mdl_adp)
 check("◓21 实测拉片六条死律（禁比喻 C20c / 单人镜禁点名他角 C20f / 禁多重视线 C20g / 群像朝向 C20h / 跨窗递伞穿模与开合态锁 C20i / 悬空局部词 C20j）在案且互锁",
@@ -2564,12 +2566,13 @@ check("◑24 sd-feed-engine 机检码清单已覆盖 C31 / C32 / C18p（防子�
 #        ② 其余脚本**真起子进程**跑 --self-test 看返回码；
 #        ③ 把游离的 4 个补进自测体系（它们各自实现了 --self-test）。
 _gate_scripts = [
+    "short-drama-director/scripts/run_stage.py",
     "short-drama-director/scripts/validate_prompt.py",
     "short-drama-director/scripts/check_asset_blocks.py",
     "short-drama-director/scripts/audit_contract.py",
     "short-drama-director/scripts/compile_feed.py",
     "short-drama-director/scripts/sd_core.py",
-    "short-drama-director/scripts/build_board_lite.py",
+    "short-drama-director/scripts/export_timeline.py",
     "short-drama-director/scripts/slice_context.py",
     "short-drama-director/scripts/compile_episode_brief.py",
     "short-drama-director/scripts/style-lock-ladder.py",
@@ -2619,8 +2622,8 @@ def _count_pkg_files(root):
     return n
 
 
-_readme_txt = read(os.path.join(PKG, "README.md"))
-_actual_files = _count_pkg_files(PKG)
+_readme_txt = read(os.path.join(BASE, "README.md"))
+_actual_files = sum(_count_pkg_files(root) for root in suite_roots())
 _m_refs = re.search(r"规则库-(\d+)%20份", _readme_txt)
 _m_files = re.search(r"文件-(\d+)-", _readme_txt)
 _m_qc = re.search(r"机检-C1~C(\d+)", _readme_txt)

@@ -93,6 +93,69 @@ def split_blocks(text):
     return blocks
 
 
+def check_asset_routes(text, blocks):
+    """A10：清单决定是否出词，原有无处理列的文档仍走原检查。"""
+    errors, rows, variants, reused = [], {}, set(), set()
+    codes = set()
+    if not re.search(r"\|\s*处理\s*\|\s*母版\s*\|", text):
+        if "【变体母版】" in text or re.search(r"^\|图\d+\|@//.*\|🔄沿用已有\|", text, re.M):
+            errors.append("A10 复用或变体缺清单处理、母版列")
+        return errors, set(), variants, reused
+    for line in text.splitlines():
+        fields = [v.strip() for v in line.strip().strip("|").split("|")]
+        if not re.fullmatch(r"图\d+", fields[0]) or not any("@//" in v for v in fields):
+            continue
+        n = int(fields[0][1:])
+        code = re.fullmatch(r"@//(chr|scn|prp|pos|stb|brg)/(\d{3,})", fields[1])
+        if not code or fields[1] in codes or n in rows or len(fields) < 6:
+            errors.append(f"A10 图{n} 清单编号重复或编码错误")
+            continue
+        codes.add(fields[1])
+        kind = "白模" if "白模" in fields[3] else code[1]
+        mode, src = fields[-2:]
+        rows[n] = kind, mode, src
+        if mode not in ("新建", "复用", "变体") or (mode == "复用") != ("沿用已有" in line):
+            errors.append(f"A10 图{n} 处理方式与状态不符")
+        if mode == "变体" and kind not in ("scn", "chr", "prp"):
+            errors.append(f"A10 图{n} 站位图和故事板仍须按各自模板检查")
+        if mode == "复用":
+            reused.add(n)
+        if mode == "变体":
+            variants.add(n)
+    if not rows:
+        errors.append("A10 清单无有效资产")
+    by_id = {}
+    for num, title, body in blocks:
+        n = int(num)
+        if n in by_id or n not in rows:
+            errors.append(f"A10 图{n} 提示词重复或未登记")
+        by_id[n] = body
+    for n, (kind, mode, src) in rows.items():
+        tag = f"A10 图{n}"
+        body = by_id.get(n, "")
+        if mode == "新建":
+            if src != "—" or not body or "【变体母版】" in body:
+                errors.append(tag + " 新建须有独立完整提示词且母版填—")
+            continue
+        if not re.fullmatch(r"(?:本集|第0*[1-9]\d*集)图[1-9]\d*", src):
+            errors.append(tag + " 须填写明确来源集和图号")
+        elif src.startswith("本集"):
+            parent = int(src.split("图")[1])
+            if parent >= n or parent not in rows or rows[parent][0] != kind:
+                errors.append(tag + " 本集母版须为已登记的前序同类资产")
+        if mode == "复用" and body:
+            errors.append(tag + " 复用不得另列出图块")
+        if mode == "变体":
+            lines = [v.strip() for v in body.splitlines()[1:] if v.strip() and not v.strip().startswith(chr(96)*3)]
+            if (len(lines) != 2 or lines[0] != "【变体母版】" + src
+                    or not re.fullmatch(r"【差异】\S.*", lines[1])
+                    or re.search(r"同上|无变化|完全一致|五官\s*10\s*项|Voice Description|【道具设定图】|【五宫格内容分配】", lines[1])):
+                errors.append(tag + " 变体须仅列匹配母版和具体差异")
+    inherited = {kind for kind, mode, _ in rows.values() if mode != "新建"}
+    inherited -= {kind for kind, mode, _ in rows.values() if mode == "新建"}
+    return errors, inherited, variants, reused
+
+
 def classify(title, body):
     """按标题关键词 + 必备字段判定块类型。
 
@@ -226,7 +289,8 @@ def check_block(number, title, body, kind):
         cells = re.findall(r"^第(\d+)格：\S", body, re.M)
         if not cells or not count or list(map(int, cells)) != list(range(1, int(count[1]) + 1)):
             errors.append(f"A9 {tag} 故事板格数与逐格说明不符")
-        if kind == "跨段动作衔接故事板" and len(cells) != 3:
+        if kind == "跨段动作衔接故事板" and (len(cells) != 3 or
+                re.findall(r"^第\d+格：(末态|起势|发展)", body, re.M) != ["末态", "起势", "发展"]):
             errors.append(f"A9 {tag} 跨段动作衔接板须包含末态、起势和发展三格")
         if "纯黑白线稿" not in body or "无文字" not in body:
             errors.append(f"A9 {tag} 故事板缺纯黑白线稿或无文字约束")
@@ -297,6 +361,16 @@ def self_test():
         print("FAIL self-test: 合规五宫格不应误报", _e_g5_ok)
         ok = False
 
+    header = "|图号|编码|名称|视图|状态|处理|母版|\n"
+    row = "|图1|@//prp/017|器物|静物|🔄沿用已有|复用|第01集图3|\n"
+    variant = row.replace("🔄沿用已有|复用", "⏳待生成|变体")
+    block = "### 图1 · 器物\n【变体母版】第01集图3\n【差异】盖子打开。\n"
+    for sample, bad in [(row, False), (row + block, True), (variant + block, False),
+                        (variant, True), (row.replace("第01集图3", "本集图1"), True),
+                        (variant + block.replace("图3", "图4"), True), (variant + block + "追加完整模板", True)]:
+        if bool(check_asset_routes(header + sample, split_blocks(sample))[0]) != bad:
+            print("FAIL self-test: A10", sample)
+            ok = False
     print("[+] check_asset_blocks self-test", "PASSED" if ok else "FAILED")
     return 0 if ok else 1
 
@@ -323,12 +397,20 @@ def main():
     try:
         with open(path, encoding="utf-8-sig") as handle:
             text = handle.read()
+        if "[分集接线单](" in text or str(path).endswith(("02_素材接线单.md", "04_分镜投喂提示词.md")):
+            try:
+                from episode_assets import resolve_episode
+                text = resolve_episode(path, text)
+            except (ValueError, OSError) as error:
+                print(f"[-] {error}")
+                sys.exit(1)
     except (OSError, UnicodeDecodeError) as exc:
         print(f"[-] 读取失败：{exc}")
         sys.exit(2)
 
     blocks = split_blocks(text)
-    if not blocks:
+    route_errors, _, variants, reused = check_asset_routes(text, blocks)
+    if not blocks and not reused:
         # ★P2：零资产块是**硬失败**，不是提示。旧文案只有一行「[!] 未识别到…」，
         #   读起来像"没东西可查"而不是"该有的东西没有"，实测被当成通过放行过。
         print("[-] FAIL: A0 零资产块——本稿一个「图N」资产提示词都没有。")
@@ -337,9 +419,12 @@ def main():
         print("    块标题形如 `## 图1 · 场景名（场景母版）`，1~6 级标题均可。")
         sys.exit(1)
 
-    errors, warns, stats = [], [], {}
+    errors, warns, stats = route_errors, [], {}
     print(f"[i] 识别到 {len(blocks)} 个资产块（{os.path.basename(path)}）")
     for number, title, body in blocks:
+        if int(number) in variants:
+            stats["变体"] = stats.get("变体", 0) + 1
+            continue
         kind = classify(title, body)
         stats[kind] = stats.get(kind, 0) + 1
         block_errors, block_warns = check_block(number, title, body, kind)
@@ -348,7 +433,9 @@ def main():
         state = "FAIL" if block_errors else "PASS"
         print(f"[{'x' if block_errors else '+'}] 图{number:<3} {kind:<5} {state}  {title[:40]}")
 
-    if len(blocks) < min_blocks:
+    if reused:
+        print(f"[i] 直接复用 {len(reused)} 项，不计入出图块")
+    if blocks and len(blocks) + len(reused) < min_blocks:
         warns.append(f"A8 资产块仅 {len(blocks)} 个，少于预期 {min_blocks} 个——若本册是单场景/单角色分册可忽略；若是全集资产册，核对是否有漏出的资产")
 
     # A9-BW-STORYBOARD：扫描纯黑白线稿故事板，防正向混入色彩词导致出成彩色图

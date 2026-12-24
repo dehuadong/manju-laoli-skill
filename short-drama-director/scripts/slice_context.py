@@ -73,7 +73,6 @@ STAGE_FILES = {
         "sd-qc-engine/references/machine-check-manual.md",
         "sd-qc-engine/references/continuity-ledger.md",
         "short-drama-director/references/quality-gate-review.md",
-        "short-drama-director/references/storyboard-board-lite.md",
     ],
 }
 

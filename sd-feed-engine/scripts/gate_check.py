@@ -338,10 +338,10 @@ def self_test():
     binding = "参考@图2的人物空间站位，其中蓝色人偶对应角色甲。"
     if not check_g7_g8_v76(sample)[0] or check_g7_g8_v76(sample + binding)[0]:
         print("FAIL self-test: G8-MANNEQUIN"); ok = 1
-    bare = "【场景资产】@//prp/03 测试道具（图3）"
+    bare = "【场景资产】@//prp/013 测试道具（图3）"
     if not check_g7_g8_v76(bare)[0] or check_g7_g8_v76(bare + "用作道具参考，角色甲右手持握。")[0]:
         print("FAIL self-test: G8-ASSET-USE"); ok = 1
-    base = "机位侧=东侧朝西；固定可见锚=墙\n【场景资产】@//scn/01 空间甲（图1）用作过渡场景参考。\n"
+    base = "机位侧=东侧朝西；固定可见锚=墙\n【场景资产】@//scn/021 空间甲（图1）用作过渡场景参考。\n"
     env = "时间=白昼；光影=西侧柔光；天气=晴；声音=虫鸣"
     left, right = base + "环境落点：" + env, base + "环境起点：" + env
     fig = "；过渡场景图=图1"
@@ -365,6 +365,24 @@ def self_test():
                                  (jump, "", True), (jump, "环境转场：原因=换场；声音=脚步止", False)]:
         if bool(check_performance(text, ["", body])[0]) != expected:
             print("FAIL self-test: G8-ACT"); ok = 1
+    mode = "> 故事板投喂：自动关联"
+    linked = mode + "\n> 段2动作衔接：图3"
+    grid = "【场景资产】@//stb/101 逐镜板（图1）锁构图，从左至右、逐行向下读@图1，第1至1格依次对应镜1至1。"
+    cut = "@//brg/013 动作板（图3）"
+    shot = "\n【时间轴分镜】\n0s-2s [镜头1] 转身。"
+    a = grid + cut + "仅镜1末取@图3左格。" + shot
+    b = grid.replace("01", "02").replace("图1", "图2") + cut + "镜1从@图3中格演到右格。" + shot
+    for plan, parts, bad in [(mode, [grid + shot], False), (linked, [a, b], False),
+                             (linked, [a, b.replace("中格", "左格")], True),
+                             (linked, [a, b.replace("图3", "图4")], True),
+                             (linked, [a.replace("@//brg/", "@//stb/"), b], True),
+                             (linked, [a, b.replace("@//stb/", "@//brg/")], True),
+                             (mode, [a, b], True), (mode, [a.replace("逐镜板", "预演板")], True),
+                             (linked.replace("自动关联", "仅资料"), [shot, shot], False),
+                             (mode.replace("自动关联", "仅资料"), [grid + shot], True),
+                             (linked.replace("图3", "非连续（跳时）"), [grid + shot, b.split(cut)[0] + shot], False)]:
+        if bool(check_storyboards(plan, parts)[0]) != bad:
+            print("FAIL self-test: G8-SBD", plan); ok = 1
     if not ok:
         print('[+] gate_check self-test PASSED')
     return ok
@@ -373,8 +391,8 @@ def self_test():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('path', nargs='?')
-    ap.add_argument('--model', default='2.5')
-    ap.add_argument('--assets', type=int, default=9, help='项目资产库总图数')
+    ap.add_argument('--model', default=None)
+    ap.add_argument('--assets', type=int, default=None, help='项目资产库总图数（默认读取清单，无清单时为9）')
     ap.add_argument('--img-limit', type=int, default=0, dest='img_limit',
                     help='闸门5 单组图片上限手动覆盖（0=按 --model 分档：2.6→50 / 2.5→30 / 2.0→9 ）。'
                          '2026-10-17 新增：原实现写死 9，不读模型')
@@ -400,6 +418,40 @@ def main():
 
     with open(a.path, encoding='utf-8') as source:
         text = source.read()
+    if "[分集接线单](" in text or os.path.basename(a.path) == "04_分镜投喂提示词.md":
+        engine = _find_engine()
+        if not engine:
+            sys.exit("分集接线单需要总控脚本目录中的 episode_assets.py")
+        sys.path.insert(0, os.path.dirname(engine))
+        try:
+            from check_locks import feed_config
+            cfg = feed_config(a.path, text, a.model, a.aspect, a.mode.upper() if a.mode != "auto" else None)
+            if cfg:
+                a.model, a.aspect, a.mode = cfg["model"], cfg["aspect"], cfg["mode"]
+            from episode_assets import resolve_episode
+            text = resolve_episode(a.path, text)
+            director = os.path.join(os.path.dirname(a.path), "03_导演分镜.md")
+            if os.path.isfile(director):
+                from audit_contract import _segments, frame_rows
+                with open(director, encoding="utf-8-sig") as source:
+                    segments = _segments(source.read())
+                bodies = parse_units(text)
+                if len(segments) != len(bodies):
+                    raise ValueError("P3 与投喂段数不符")
+                for i, ((_, body), (_, unit)) in enumerate(zip(segments, bodies), 1):
+                    shots = parse_shots(body)
+                    frame_rows(body, shots, i)
+                    if shots != parse_shots(unit):
+                        raise ValueError(f"段{i} 投喂镜行与 P3 不符")
+        except (OSError, ValueError) as error:
+            sys.exit(str(error))
+        finally:
+            sys.path.pop(0)
+    a.model = a.model or "2.5"
+    catalog = {int(n): code for n, code in re.findall(
+        r"^\s*\|\s*图(\d+)\s*\|\s*(@//(?:chr|scn|prp|pos|stb|brg)/\d{3,})\s*\|", text, re.M)}
+    if a.assets is None:
+        a.assets = max(catalog, default=9)
     units = parse_units(text)
     if not units:
         print('未找到投喂单元（## 【投喂单元 N/M】格式）'); sys.exit(2)
@@ -512,7 +564,16 @@ def main():
                          f'——超过 9 张时请确认每张都有明确职责，多余图位会稀释一致性')
 
         # 闸门6A 编号一致性（图号是否在资产库范围内）
-        oob = [f for f in figs if f > a.assets]
+        oob = [f for f in figs if f > a.assets or (catalog and f not in catalog)]
+        refs = re.findall(r"(@//(?:chr|scn|prp|pos|stb|brg)/\d{3,})\s+[^@（\n]+（图(\d+)(?=[，）])", body)
+        if len(refs) != body.count("@//"):
+            fails.append(f"闸门6A 段{ui}：全剧编码或本集图号格式错误")
+        if catalog:
+            for code, num in refs:
+                if catalog.get(int(num)) != code:
+                    fails.append(f"闸门6A 段{ui}：{code} 与本集图{num}不匹配")
+            if re.search(r"第\d+集图\d+|【变体母版】|【差异】", body):
+                fails.append(f"闸门6A 段{ui}：母版来源及变体制作说明须放在视频正文外")
         if oob:
             fails.append(f'闸门6A 段{ui}：引用图号 {oob} 超出资产库（共 {a.assets} 图）')
 
@@ -568,6 +629,67 @@ def _find_engine():
             return os.path.abspath(c)
     return None
 
+
+
+def check_storyboards(text, bodies):
+    """按投喂方式和逐切点判定核对生产板，不读取项目文件。"""
+    modes = re.findall(r"^> 故事板投喂：(.*)$", text, re.M)
+    if not modes:
+        if re.search(r"^> 段\d+动作衔接：|^\[LOCK\].*value=CLEAN_GRID", text, re.M):
+            return ["G8-SBD 缺故事板投喂方式"], []
+        return [], ["G8-SBD 未声明故事板投喂方式，旧稿需人工核对"]
+    if modes not in (["自动关联"], ["仅资料"]):
+        return ["G8-SBD 投喂方式无效或重复"], []
+    fails, links, used = [], {}, set()
+    for n, value in re.findall(r"^> 段(\d+)动作衔接：(.*)$", text, re.M):
+        n = int(n)
+        if not 2 <= n <= len(bodies) or n in links:
+            fails.append(f"G8-SBD 段{n}切点越界或重复")
+        if re.fullmatch(r"图[1-9]\d*", value):
+            if value in used:
+                fails.append(f"G8-SBD 段{n}衔接图重复")
+            used.add(value)
+            links[n] = value
+        elif re.fullmatch(r"非连续（[^（）\n]+）", value):
+            links[n] = None
+        else:
+            fails.append(f"G8-SBD 段{n}须填衔接图号或非连续原因")
+    for n, body in enumerate(bodies, 1):
+        tag = f"G8-SBD 段{n}"
+        if n > 1 and n not in links:
+            fails.append(f"{tag}缺动作衔接判定")
+        if modes == ["仅资料"]:
+            if "@//stb/" in body or "@//brg/" in body:
+                fails.append(f"{tag}仅资料模式禁止挂载故事板")
+            continue
+        shots = parse_shots(body.split("【时间轴分镜】")[-1])
+        last = len(shots)
+        assets = "".join(re.findall(r"【场景资产】([^\n【]*)", body))
+        refs = re.findall(r"@//(stb|brg)/\d{3,}\s+([^@（\n]+)（(图\d+)）(.*?)(?=@//|$)", assets)
+        if len(refs) != body.count("@//stb/") + body.count("@//brg/"):
+            fails.append(f"{tag}故事板须在场景资产中逐图注明用途")
+        expected = {fig for fig in (links.get(n), links.get(n+1)) if fig}
+        grids = 0
+        for kind, name, fig, use in refs:
+            if kind != ("brg" if fig in expected else "stb") or not re.search(rf"@{fig}(?!\d)", use) or re.search(r"预演|技术标注|TECHNICAL_ANNOTATED|SHOT_TEXT", name):
+                fails.append(f"{tag}{fig}引用、用途或类型错误")
+            if fig in expected:
+                expected.remove(fig)
+                if fig == links.get(n):
+                    valid = re.search(r"镜1(?!\d).*?@"+fig+r"中格.*?右格", use)
+                else:
+                    valid = re.search(rf"镜{last}末.*?@{fig}左格", use)
+                if not valid:
+                    fails.append(f"{tag}{fig}衔接格或生效镜错误")
+            else:
+                grids += 1
+                if (fig in used or not last or "构图" not in use
+                        or not re.search(rf"从左至右.*?逐行向下.*?@{fig}，第1至{last}格依次对应镜1至{last}(?!\d)", use)):
+                    fails.append(f"{tag}{fig}逐镜板重复或格镜映射错误")
+                used.add(fig)
+        if grids != 1 or expected:
+            fails.append(f"{tag}须有一张逐镜板并双向关联相邻连续切点")
+    return fails, []
 
 
 def check_performance(text, bodies):
@@ -628,8 +750,12 @@ def check_g7_g8_v76(text, units=None):
     """
     fails, warns = [], []
     unit_list = list(units) if units else []
-    if len(unit_list) > 1:
+    if unit_list:
         bodies = [u[1] if isinstance(u, tuple) else str(u) for u in unit_list]
+        sb_fails, sb_warns = check_storyboards(text, bodies)
+        fails.extend(sb_fails)
+        warns.extend(sb_warns)
+    if len(unit_list) > 1:
         act_fails, act_warns = check_performance(text, bodies)
         fails.extend(act_fails)
         warns.extend(act_warns)
@@ -672,7 +798,7 @@ def check_g7_g8_v76(text, units=None):
         body = item[1] if isinstance(item, tuple) else str(item)
         for scene in re.findall(r"【场景资产】([^【\n]*)", body):
             # 逐项检查带编码的裸引用，保留已有括号内用途和前置用途写法。
-            for ref in re.finditer(r"@//(?:scn|prp)/\d+\s+[^@。；（）\n]+（图\d+）(?=\s*(?:@//|[。；;]|$))", scene):
+            for ref in re.finditer(r"@//(?:scn|pos|prp)/\d+\s+[^@。；（）\n]+（图\d+）(?=\s*(?:@//|[。；;]|$))", scene):
                 prefix = re.split(r"[。；;）]", scene[:ref.start()])[-1].strip()
                 if not prefix or re.fullmatch(r"镜\d+起切至", prefix):
                     fails.append(f"G8-ASSET-USE 段{idx}：{ref.group()} 缺少本段具体用途")

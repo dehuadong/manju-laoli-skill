@@ -44,14 +44,14 @@ TOPIC_RULES = [
     ("07 · 投喂适配与剪辑交付", lambda rel: "sd-feed-engine/" in rel or any(k in rel for k in (
         "model-adapters", "seedance-render", "prompt-feeding", "comfyui", "lighting-and-antifake"
     ))),
-    ("08 · 质检门禁与迷你工作台", lambda rel: "sd-qc-engine/" in rel or any(k in rel for k in (
+    ("08 · 质检门禁与文档交付", lambda rel: "sd-qc-engine/" in rel or any(k in rel for k in (
         "quality-gate", "machine-check", "continuity"
     ))),
 ]
 
 # 高频实操场景速查表（Agent 首轮读到即可直接跳页，省去盲搜）
 SCENARIO_JUMP_MAP = [
-    ("开场立项 / 3 组 8 项前置锁", "short-drama-director/SKILL.md", "确认 8 项必选锁（含市场合规/场景三选一/素描故事板；交付统一走迷你工作台）与锁凭证落盘"),
+    ("开场立项 / 3 组 8 项前置锁", "short-drama-director/SKILL.md", "确认 8 项必选锁（含市场合规/场景三选一/素描故事板；交付 Markdown）与锁凭证落盘"),
     ("单张 16:9 场景图 / 五宫格同室锁 / 彩棋白模 / 融合图", "sd-asset-engine/references/scene-grid-template.md", "§三 五视图同室物理常量硬锁；§10.0 单张16:9；§10.3 彩棋白模"),
     ("单实体道具设定图（防双手锯/多实体）", "sd-asset-engine/references/prop-template.md", "默认 16:9 单实体纯净静物图规范"),
     ("角色定妆板（四格 / 八格）与防撞脸", "sd-asset-engine/references/character-portrait-templates.md", "角色面部标记、五官锁定与声纹标签"),
@@ -61,7 +61,7 @@ SCENARIO_JUMP_MAP = [
     ("多段跨段站位防漂移与空间交接卡", "short-drama-director/references/cross-segment-spatial-handoff.md", "G8-HANDOFF 跨段空间交接卡与机位侧/固定可见锚"),
     ("成片穿帮防治与防分身双标站位", "short-drama-director/references/blooper-prevention-playbook.md", "高频实拍穿帮拦截与顶部单次 @图N 绑定"),
     ("Seedance 2.6 / 2.5 / 2.0 七段式投喂与清洗", "short-drama-director/references/model-adapters.md", "七段式权威骨架、台词语音与负面词收口"),
-    ("迷你工作台（模型拉取一键生图 + 剪映草稿直连）", "short-drama-director/scripts/board_studio.py", "本地零依赖画板、模型接口生图、剪映草稿直写与 ffmpeg 粗剪"),
+    ("时间线导出", "short-drama-director/scripts/export_timeline.py", "从 Markdown 导出 SRT、CSV 和 JSON"),
 ]
 
 

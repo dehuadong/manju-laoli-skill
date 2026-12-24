@@ -20,6 +20,290 @@ import gate_check as gate
 import script_feed_diff as diff
 
 
+class PictureInheritanceTests(unittest.TestCase):
+    def test_same_moment_and_camera(self):
+        line = "[镜头1] 全景 ・ 35mm ・ 平视 ・ 微推。画面主体：抬手。背景：窗边，晨光。声音：风。"
+        body = "机位侧=南侧朝北；\n|镜1|垂手|左手抬至肩前|掌心向外|"
+        shots = [(1, 0, 2, line)]
+        frames = audit.frame_rows(body, shots, 1)
+        panel = "第1格：" + audit.frame_cells(frames)[0]
+        audit.check_cells(panel, audit.frame_cells(frames), "测试")
+        preview = "## 段1\n" + panel.replace("：", "：〔镜1 全景〕")
+        audit.check_preview_frames(preview, [frames])
+        for old, new in (("左手", "右手"), ("35mm", "85mm"), ("晨光", "晚霞")):
+            with self.assertRaises(ValueError):
+                audit.check_preview_frames(preview.replace(old, new), [frames])
+        with self.assertRaises(ValueError):
+            audit.frame_rows(body.split("|")[0], shots, 1)
+        with self.assertRaises(ValueError):
+            audit.frame_cells(frames, frames)
+        after = audit.frame_rows(body.replace("垂手", "掌心向外"), shots, 2)
+        cells = audit.frame_cells(after, frames)
+        self.assertEqual([s[:2] for s in cells], ["末态", "起势", "发展"])
+        with self.assertRaises(ValueError):
+            audit.check_cells("第1格：" + cells[0], cells, "衔接")
+
+    def test_no_visual_pass_by_default(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "_内部"
+            path.mkdir()
+            file = path / "故事板逐格验收.md"
+            c = SimpleNamespace(home=path.parent, root=path.parent, board="", frames=[], auto=True, cfg={"mode":"M1"},
+                cards={"图5":dict(uid="STB-001", body="第1格：平视", fields=[""]*8)})
+            row = "|图5|格1|待生成|无|无|查视线|"
+            file.write_text(row, encoding="utf8")
+            self.assertIn("未验收 1 格", audit._visual(c))
+            for bad in (row.replace("待生成", "通过"), row+"\n"+row, row.replace("格1","格2")):
+                file.write_text(bad, encoding="utf8")
+                with self.assertRaises(ValueError):
+                    audit._visual(c)
+            file.write_text(row, encoding="utf8")
+            c.cfg["mode"] = "M2"
+            with self.assertRaises(ValueError):
+                audit._visual(c)
+
+
+class StageEntryTests(unittest.TestCase):
+    def test_stage_entry_from_unrelated_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, DIRECTOR / "run_stage.py", "--self-test"],
+                                    cwd=folder, capture_output=True, encoding="utf8")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_documented_entry(self):
+        for directory in [DIRECTOR.parent, ROOT / "sd-feed-engine", ROOT / "sd-qc-engine"]:
+            for doc in directory.rglob("*.md"):
+                if doc.name != "CHANGELOG.md":
+                    self.assertNotRegex(doc.read_text(encoding="utf8"),
+                                        r"(?<!short-drama-director/scripts/)run_stage\.py --stage", str(doc))
+
+
+class ContractRegistryTests(unittest.TestCase):
+    def test_registry_and_init_scopes(self):
+        import re
+        items = audit.CONTRACT_ITEMS_FULL
+        self.assertEqual(audit.contract_errors(items), [])
+        codes = {item.code for item in items}
+        self.assertEqual(codes, set(re.findall(r"CT[1-6]-[A-Z0-9]+", Path(audit.__file__).read_text(encoding="utf8"))))
+        for scope in audit.ALL:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                audit.print_init_checklist(delivery=scope)
+            shown = re.findall(r"\| (CT[1-6]-[A-Z0-9]+) \|", out.getvalue())
+            self.assertEqual(shown, [item.code for item in items if scope in item.scopes])
+        self.assertIn("CT4-BLK", [x.code for x in audit.contracts("p3")])
+        self.assertNotIn("CT4-BLK", [x.code for x in audit.contracts("feed-only")])
+
+    def test_invalid_contract(self):
+        item = audit.CONTRACT_ITEMS_FULL[0]
+        self.assertTrue(audit.contract_errors([item, item]))
+        for change in (dict(authority="missing.md"), dict(check=None), dict(scopes=("unknown",))):
+            self.assertTrue(audit.contract_errors([item._replace(**change)]))
+
+    def test_p3_before_and_after_feed(self):
+        from types import SimpleNamespace
+        line = "00:00-00:02 [镜头1] 中景 ・ 35mm ・ 平视 ・ 固定。画面主体：抬手。背景：门。声音：风。"
+        draft = "|调度1|主动|向前|空手|\n## 段1 起步 · 0–2秒\n机位侧=南 画框映射=左 固定可见锚=门 轴线锁定\n- " + line
+        c = SimpleNamespace(director=draft, segments=audit._segments(draft), gate=gate, units=[])
+        self.assertIn("1 镜", audit._blocking(c))
+        c.units = [line.replace("抬手", "放手")]
+        with self.assertRaisesRegex(ValueError, "镜行不一致"):
+            audit._blocking(c)
+        c.units = []
+        c.segments = audit._segments(draft.replace("镜头1", "镜头2"))
+        with self.assertRaisesRegex(ValueError, "镜号"):
+            audit._blocking(c)
+
+    def test_inherit_and_recheck_source(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            c = SimpleNamespace(root=Path(folder).resolve(), script="本集剧本")
+            archive = c.root / "全剧管理/创作档案"
+            archive.mkdir(parents=True)
+            source = archive / "原稿.md"
+            source.write_text("原始人物和世界背景依据。" * 3, encoding="utf8")
+            (archive / "创作索引.md").write_text(
+                "世界依据：[背景](原稿.md)\n人物依据：[人物](原稿.md)\n时代与地域：现代城市\n必现：街道\n禁用：古装",
+                encoding="utf8")
+            self.assertTrue(audit._world(c))
+            source.unlink()
+            with self.assertRaisesRegex(ValueError, "文件缺失"):
+                audit._world(c)
+
+
+class SeriesConfigTests(unittest.TestCase):
+    def setUp(self):
+        import check_locks as locks
+        self.locks = locks
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.shared = root / "全剧管理" / locks.SERIES
+        self.shared.parent.mkdir()
+        self.shared.write_text("配置版本：v1\n素材形态：M1\n" +
+                               locks.TEMPLATE.replace("YYYY-MM-DDTHH:MM", "2026-01-02T11:00"), encoding="utf8")
+        self.shared.with_name("01_全剧制作规范.md").write_text("测试规范", encoding="utf8")
+        self.plan = root / "第02集_测试" / locks.PLAN
+        self.plan.parent.mkdir()
+        self.plan.write_text("# 第02集\n继承：[全剧立项](../全剧管理/00_全剧立项.md)\n"
+                             "段落类型：多段\n分段秒数：10、10\n动作强度：none\n场景类型：mixed\n"
+                             + locks.BEGIN_MARK + "\n" + locks.END_MARK, encoding="utf8")
+        version = locks.episode_config(self.plan, preview=True)["version"]
+        self.original = self.plan.read_text(encoding="utf8") + "\n已核对版本：" + version
+        self.plan.write_text(self.original, encoding="utf8")
+
+    def override(self, name, value, src="user"):
+        row = f"[LOCK] name={name} | value={value} | src={src} | ev=用户指定「{value}」 | ts=2026-01-03"
+        self.plan.write_text(self.original.replace(self.locks.END_MARK, row + "\n" + self.locks.END_MARK),
+                             encoding="utf8")
+        return self.locks.episode_config(self.plan)
+
+    def test_independent_script_policy(self):
+        cfg = self.override("时长策略", "20秒")
+        self.assertEqual(cfg["permission"], "原文锁定")
+        cfg = self.override("台词权限", "导演式影视化改编")
+        self.assertEqual(cfg["strategy"], "按剧情自然估时")
+        for k, v in [("时长策略", "90秒"), ("时长策略", "120-90秒"), ("台词权限", "90秒")]:
+            with self.assertRaises(ValueError):
+                self.override(k, v)
+        self.locks._duration("18-22秒", 20)
+        with self.assertRaises(ValueError):
+            self.locks._duration("120秒", 121)
+
+    def test_script_review_and_dialogue_lock(self):
+        import hashlib
+        cfg = self.override("台词权限", "导演式影视化改编")
+        home = self.plan.parent
+        draft = "自然估时：20秒\nEP02-SC001 外\n甲：等等。\n乙（画外）：马上来。"
+        (home / "来源.md").write_text(draft, encoding="utf8")
+        cfg["plan"] += "\n原始剧本：[原稿](来源.md)\n剧本状态：待确认\n"
+        cfg["protections"] = [["逐字", "SC001", "甲", "等等。", "约定"]]
+        self.assertEqual(len(self.locks.check_script(cfg, draft)), 2)
+        with self.assertRaisesRegex(ValueError, "保护"):
+            self.locks.check_script(cfg, draft.replace("等等。", "请等等。"))
+        with self.assertRaisesRegex(ValueError, "待确认"):
+            self.locks.check_script(cfg, draft, downstream=True)
+        cfg["permission"] = "原文锁定"
+        with self.assertRaisesRegex(ValueError, "禁止改词"):
+            self.locks.check_script(cfg, draft.replace("马上", "立刻"))
+        cfg["plan"] = cfg["plan"].replace("待确认", "已确认") + "剧本回签：用户确认「通过」\n剧本摘要：" + hashlib.sha256(draft.encode()).hexdigest()
+        (home / "01_polished").mkdir()
+        (home / "01_polished/POLISHED_SCRIPT.md").write_text(draft, encoding="utf8")
+        shot = "[镜头1] 0-1s{@甲（急）：“等等。”} 声音：<乙（画外）：“马上来。”>"
+        self.locks.check_spoken(cfg, shot)
+        for changed in (shot.replace("甲", "乙"), shot + shot, shot.split("声音")[0]):
+            with self.assertRaises(ValueError):
+                self.locks.check_spoken(cfg, changed)
+        with self.assertRaisesRegex(ValueError, "回签"):
+            self.locks.check_script(cfg, draft + "\n", downstream=True)
+
+    def test_scope_and_evidence(self):
+        self.assertEqual(self.locks.episode_config(self.plan)["model"], "2.5")
+        cfg = self.override("A", "2.0")
+        self.assertEqual(cfg["model"], "2.0")
+        self.assertEqual(cfg["rows"]["A"]["ts"], "2026-01-03")
+        self.assertEqual(cfg["rows"]["B"]["ts"], "2026-01-02T11:00")
+        self.assertIn("value=2.5", self.shared.read_text(encoding="utf8"))
+
+    def test_reject_invalid_override(self):
+        for args in [("A", "2.5"), ("A", "2.0", "agent"), ("市场", "海外"), ("〇·1", "原创"),
+                     ("未知", "字段"), ("B", "错误")]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.override(*args)
+
+    def test_reject_conflicting_evidence_and_model_cap(self):
+        with self.assertRaisesRegex(ValueError, "确认凭证不符"):
+            self.plan.write_text(self.original.replace(self.locks.END_MARK,
+                "[LOCK] name=A | value=2.0 | src=user | ev=用户指定「2.5」 | ts=2026-01-03\n" +
+                self.locks.END_MARK), encoding="utf8")
+            self.locks.episode_config(self.plan)
+        self.original = self.original.replace("10、10", "17、10")
+        with self.assertRaisesRegex(ValueError, "超出"):
+            self.override("A", "2.0")
+
+    def test_change_blocks_stale_episode(self):
+        self.shared.with_name("01_全剧制作规范.md").write_text("调整", encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "配置已变更"):
+            self.locks.episode_config(self.plan)
+
+    def test_reject_other_project(self):
+        self.plan.write_text(self.original.replace("../全剧管理/", "../../其他/"), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "固定"):
+            self.locks.episode_config(self.plan)
+
+    def test_compile_no_output_file_and_reject_conflicts(self):
+        cmd = [sys.executable, str(DIRECTOR / "compile_episode_brief.py"), "--plan", str(self.plan)]
+        before = list(self.plan.parent.iterdir())
+        self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+        self.assertEqual(before, list(self.plan.parent.iterdir()))
+        self.assertNotEqual(subprocess.run(cmd + ["--model", "2.0"], capture_output=True).returncode, 0)
+
+
+class EpisodeAssetsTests(unittest.TestCase):
+    def setUp(self):
+        from episode_assets import resolve_episode
+        self.resolve = resolve_episode
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.library = root / "素材资产"
+        self.library.mkdir()
+        self.wiring = root / "第02集_测试/02_素材接线单.md"
+        self.wiring.parent.mkdir()
+        self.index = self.library / "00_全剧资产索引.md"
+        self.index.write_text(
+            "|[PRP-001](prp-001_道具.md)|道具|第01集图3|—|道具|第01集图3、第02集图1|\n"
+            "|[PRP-002](prp-002_旧道具.md)|旧道具|第02集图2|PRP-001|道具|第02集图2|\n", encoding="utf8")
+        self.base = self.library / "prp-001_道具.md"
+        self.base.write_text("# PRP-001 · 道具 · 静物\n\n```text\n新建原文\n```", encoding="utf8")
+        self.delta = self.library / "prp-002_旧道具.md"
+        self.delta.write_text("# PRP-002 · 旧道具 · 静物\n\n```text\n【变体母版】PRP-001\n【差异】添一道划痕\n```", encoding="utf8")
+        self.sheet = ("|图号|编码|名字|视图|引用段落|只控制什么|不控制什么|状态|备注|全剧编号|处理|母版|\n"
+                      "|图1|@//prp/001|道具|静物|1|外观|动作|沿用已有||[PRP-001](../素材资产/prp-001_道具.md)|复用|第01集图3|\n"
+                      "|图2|@//prp/002|旧道具|静物|1|外观|动作|待生成||[PRP-002](../素材资产/prp-002_旧道具.md)|变体|第01集图3|\n")
+
+    def test_split_feed(self):
+        self.wiring.write_text(self.sheet, encoding="utf8")
+        text = "[分集接线单](02_素材接线单.md)\n## P4 · 分镜投喂提示词\n原始台词"
+        result = self.resolve(self.wiring.with_name("04_分镜投喂提示词.md"), text)
+        self.assertIn("【变体母版】第01集图3", result)
+        self.assertNotIn("新建原文", result)
+        self.assertEqual(result.count("### 图"), 1)
+        self.assertTrue(result.endswith("原始台词\n"))
+        self.assertEqual(self.resolve(Path("legacy.md"), "旧合稿"), "旧合稿")
+
+    def test_slot_independent_of_asset_id(self):
+        sheet = self.sheet.replace("图1|", "图8|")
+        index = self.library / "00_全剧资产索引.md"
+        index.write_text(index.read_text(encoding="utf8").replace("第02集图1", "第02集图8"), encoding="utf8")
+        self.assertIn("图8|@//prp/001", self.resolve(self.wiring, sheet))
+        for bad in ("@//prp/008", "@//prp/01", "@//pos/001"):
+            with self.assertRaises(ValueError):
+                self.resolve(self.wiring, sheet.replace("@//prp/001", bad))
+        wrong = "prp-008_道具.md"
+        self.base.rename(self.library / wrong)
+        index.write_text(index.read_text(encoding="utf8").replace(self.base.name, wrong), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "文件名"):
+            self.resolve(self.wiring, sheet.replace(self.base.name, wrong))
+
+    def test_reject_bad_wiring(self):
+        for text in (self.sheet.replace("PRP-001", "PRP-002"), self.sheet.replace("复用", "新建"),
+                     self.sheet.replace("第01集图3", "第01集图9"), self.sheet + "### 图1 · 重复出词"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.resolve(self.wiring, text)
+
+    def test_reject_missing_master(self):
+        self.base.unlink()
+        with self.assertRaises(ValueError):
+            self.resolve(self.wiring, self.sheet)
+
+    def test_reject_full_variant(self):
+        self.delta.write_text(self.delta.read_text(encoding="utf8").replace("【差异】", "全套描述\n【差异】"), encoding="utf8")
+        with self.assertRaises(ValueError):
+            self.resolve(self.wiring, self.sheet)
+
+
 class StabilityTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -54,7 +338,7 @@ assert gate['DLG_BEAT_RE'].search(body)[3] == '二'
     def test_inline_dialogue_pipeline(self):
         from compile_feed import inline_action
         from validate_prompt import normalize_dialogue_beats
-        from build_board_lite import export_srt_text
+        from export_timeline import export_srt_text
         a = '0-1s{@甲（急）：“快走！”} 甲朝左招手。'
         b = '1-2s{乙（轻声）："好。"} 乙抬头。'
         line = a + b + '声音：风。'

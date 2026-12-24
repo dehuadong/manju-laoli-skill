@@ -3,34 +3,26 @@
 """
 audit_contract.py — 漫剧老李 Short-Drama Director Suite 全流程交付契约与权威源核销器 (V7.5.0-SLIM · 沿革见 CHANGELOG)
 
-专治外部 Agent 三大通病（2026-10-14 实测根因封堵）：
-  1. 「拿 validate_prompt.py 机检全绿当任务完成」——只写 P4 投喂稿，漏掉 P0B 情绪锚点表、P1 表演档案/世界锚/人物锚、P3 场面调度/故事板图、P5 连续性台账/素材接线单；
-  2. 「按当下最小口径糊弄过关，不按权威源落字」——P2/P2.5 资产提示词写成几行简笔摘要（未回 sd-asset-engine 三大模板落 4 格无脸立绘 / 母版+九宫格 8 字段 / 道具 4 格板），I 锁美学短语凭常识手搓（未回 style-bible 取 72 卡正主短语与 11 槽位）；
-  3. 「你抓一次我修一次，挤牙膏式被动返工」——开工前不建契约清单，交付前不逐项核销。
-
-修复记录（2026-10-14 · 实测《北境隐王》回归发现）：
-  • P1：auto 模式误判——满配档案含 P2.5 即被降级 board-lite，静默跳过 CT1/CT4/CT6-LED 六项；改为先探满配阶段标记，无标记才降级。
-  • P2：指纹匹配空白归一化——「3×3 九宫格」「45° 侧视图」「Voice Description」等空格/大小写变体不再误杀；CT6-WIR 放宽「只控制什么」为「控制什么+不控制什么」等价变体。
-
-用法：
-  1. 开工前生成《交付契约核销表》（含每阶段硬产出 + 权威源文件路径 + 必现结构指纹 + 指定导演卡正主短语）：
-     python3 short-drama-director/scripts/audit_contract.py --init [--mode full|board-lite] [--director 07|路阳|33|朴赞郁]
-  2. 交付前对稿件执行全流程契约与权威源指纹审计（未通过严禁宣布「任务完成」）：
-     python3 short-drama-director/scripts/audit_contract.py <稿件.md> [--mode auto|full|board-lite] [--director 07|路阳]
-  3. 自测：
-     python3 short-drama-director/scripts/audit_contract.py --self-test
+分集目录使用 CONTRACT_ITEMS_FULL 声明检查范围、依据和处理函数。
+  --init --delivery full-project  查看完整契约
+  03_导演分镜.md --delivery p3  检查导演稿及生产板，已有 P4 时逐镜比对
+  04_分镜投喂提示词.md --delivery full-project  联合读取全剧与本集证据
+  --self-test  校验契约和兼容模式
+单文件历史稿保留 --mode auto|full|board-lite 的结构检查。
 """
 
 import argparse
 import os
 import re
 import sys
+from pathlib import Path
+from typing import NamedTuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BASE_DIR = os.path.dirname(SCRIPT_DIR)
 SUITE_DIR = os.path.dirname(BASE_DIR)
 
-# 10 张满配主力导演卡正主短语与关键指纹（与 style-bible/director-param-library.md & style-prefix-blocks.md 同源）
+# 24 张影调卡的旧稿识别词（与 style-bible/director-param-library.md & style-prefix-blocks.md 同源）
 CANONICAL_DIRECTOR_CARDS = {
     "01": {"name": "清俊古风国漫3D", "keywords": ('清俊', '天青', '月白', '次表面散射', '3D半写实', '轻烟')},
     "02": {"name": "东方奇幻仙侠国漫3D", "keywords": ('奇幻', '青绿', '赤金', '云海', '体积光', 'PBR')},
@@ -58,62 +50,549 @@ CANONICAL_DIRECTOR_CARDS = {
     "24": {"name": "美漫波普强对比", "keywords": ('美漫', '波普', '半调网点', '高饱和撞色', '硬阴影', '轮廓光')},
 }
 
+
+class Contract(NamedTuple):
+    code: str
+    title: str
+    authority: str
+    requirement: str
+    scopes: tuple
+    check: object
+
+
+FULL = ("full-project",)
+DRAW = FULL + ("p3",)
+BUNDLE = FULL + ("agent-bundle",)
+FEED = BUNDLE + ("feed-only",)
+ALL = FEED + ("p3",)
+
+
+def _require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def _source(root, rel):
+    path = root / rel
+    _require(not Path(rel).is_absolute() and path.resolve() == path and path.is_relative_to(root) and ".." not in Path(rel).parts,
+             f"引用越界 {rel}")
+    _require(path.is_file(), f"文件缺失 {rel}")
+    data = path.read_text(encoding="utf-8-sig")
+    _require(data.strip(), f"空文件 {rel}")
+    return data
+
+
+def _table(text, start, columns):
+    rows = []
+    for line in text.splitlines():
+        if re.match(r"^\|\s*" + start, line):
+            row = [v.strip() for v in line.strip("|").split("|")]
+            _require(len(row) == columns and all(v and v not in ("待填", "…", "—") for v in row),
+                     "表格列缺失 " + line[:36])
+            rows.append(row)
+    return rows
+
+
+def _segments(text):
+    rows = list(re.finditer(r"^## 段(\d+)\s+(.+?) · ([\d.]+)[–-]([\d.]+)秒\s*$", text, re.M))
+    _require(rows, "导演稿缺分段标题与起止秒")
+    result = []
+    end = 0
+    for n, m in enumerate(rows, 1):
+        _require(int(m[1]) == n and float(m[3]) == end and float(m[4]) > end,
+                 f"导演段{n} 编号或时钟不连续")
+        body = text[m.end():rows[n].start() if n < len(rows) else len(text)]
+        result.append((float(m[4]) - end, body.split("\n## ")[0]))
+        end = float(m[4])
+    return result
+
+
+def _p0(c):
+    return f"生效版本 {c.cfg['version']}，已核对 {len(c.cfg['rows'])} 项原始凭证"
+
+
+def _emotion(c):
+    rows = _table(c.director, r"节拍\s*\d+", 6)
+    _require([r[0] for r in rows] == [f"节拍{i}" for i in range(1, len(c.segments)+1)]
+             and all(re.fullmatch(r"E(?:0[1-9]|1[0-5])", r[3]) for r in rows),
+             "情绪锚点表须逐段登记节拍、情绪、触发动作、情境、机位与雷区处理")
+    _require(all(k in c.director for k in ("80%", "15%", "5%", "A类", "B类")), "缺主辅机位与构图边界")
+    return f"{len(rows)} 段情绪与机位选择"
+
+
+def _world(c):
+    # Only these two sibling trees may supply source materials.
+    book = _source(c.root, "全剧管理/创作档案/创作索引.md")
+    for key in ("世界依据", "人物依据"):
+        links = re.findall(r"^" + key + r"：\[[^\]]+\]\(([^)]+)\)$", book, re.M)
+        _require(len(links) == 1, f"缺失或重复的{key}链接")
+        rel = links[0]
+        if rel.startswith("../../../剧本材料/"):
+            source = _source(c.root.parent, rel[len("../../../"):])
+        else:
+            source = _source(c.root, Path("全剧管理/创作档案") / rel)
+        _require(len(source.strip()) >= 20, f"{key}无有效正文")
+    _require(all(re.search(r"^"+k+r"：\S+", book, re.M) for k in ("时代与地域", "必现", "禁用")),
+             "创作索引缺年代地域或美术边界")
+    _require(c.script.strip(), "本集缺剧本")
+    return "世界与人物原始材料可读，本集剧本及时代边界在位"
+
+
+def _relation(c):
+    book = _source(c.root, "全剧管理/创作档案/因果与称呼.md")
+    rows = _table(book, re.escape(c.ep) + r"\s*\|", 7)
+    _require(rows, "缺本集关系前后态、因果与称呼边界")
+    for row in rows:
+        _require(row[2] != row[4] and row[5] in c.script, f"{row[1]} 缺关系变化或剧本中的称呼证据")
+    return f"{len(rows)} 条本集因果与称呼记录"
+
+
+def _acting(c):
+    if not c.roles:
+        return None
+    archive = _source(c.root, "全剧管理/创作档案/角色表演档案.md")
+    rows = _table(archive, r"CHR-\d+", 7)
+    roles = {r[0]: r for r in rows}
+    _require(len(roles) == len(rows), "表演档案重复编号")
+    for key in c.roles:
+        _require(key in roles, f"{key} 缺基础表演档案")
+        row = roles[key]
+        _require(row[1] in c.script and row[1] in c.director, f"{key} 身份与本集剧本或导演分镜不符")
+        for slot, card in c.cards.items():
+            if card["base_id"] == key:
+                pattern = re.escape(card["fields"][1]) + r"(?!\d)[^）\n]*?声线锁：([^）\n]+)"
+                voices = re.findall(pattern, c.feed)
+                _require(all(row[3] == voice.strip() for voice in voices), f"{key} {slot} 声线与档案不符")
+        _require(re.search(r"[A-Za-z]{3}", row[3]) and "然而" in row[-1],
+                 f"{key} 缺声线或失态条件")
+    return f"继承 {len(c.roles)} 个基础角色的表演档案"
+
+
+def _inventory(c):
+    _require(c.cards, "未解析到接线记录")
+    for slot, card in c.cards.items():
+        fields = card["fields"]
+        _require(all(fields[i] for i in (4, 5, 6, 7)), f"{slot} 缺引用段落、控制边界或状态")
+        if c.scope in DRAW:
+            refs = [int(x) for x in re.findall(r"\d+", fields[4])]
+            _require(refs and all(1 <= n <= len(c.segments) for n in refs), f"{slot} 段号越界")
+    return f"{len(c.cards)} 个本集图号已关联全剧索引、控制范围与状态"
+
+
+def _routes(c):
+    import check_asset_blocks as assets
+    failures, _, _, _ = assets.check_asset_routes(c.text, assets.split_blocks(c.text))
+    _require(not failures, " / ".join(failures))
+    return "新建、复用、变体来源及差异核对完成"
+
+
+def _asset(c, prefix):
+    import check_asset_blocks as assets
+    cards = [v for v in c.cards.values() if v["uid"].split("-")[0] in prefix]
+    if not cards:
+        return None
+    for v in cards:
+        base = v["base"]
+        title = base.splitlines()[0]
+        prompt = base.partition("```text")[2].partition("```")[0]
+        _require(prompt.strip(), v["uid"] + " 母版无生图正文")
+        kind = assets.classify(title, prompt)
+        failures, _ = assets.check_block(v["fields"][0][1:], title, base, kind)
+        _require(not failures, v["uid"] + " " + " / ".join(failures))
+        if v["uid"].startswith("CHR-"):
+            layout = "八格" if "八格" in c.cfg["values"]["板式"] else "四格"
+            _require(layout in title, v["uid"] + " 与角色板式锁不符")
+    return f"{len(cards)} 项含复用源与变体基础卡"
+
+
+def _scene(c):
+    result = _asset(c, ("SCN", "POS"))
+    if result:
+        plan = c.cfg["values"]["场景方案"]
+        views = [v["fields"][3] for v in c.cards.values() if v["uid"].startswith("SCN-")]
+        if re.search("融合|二合一|单张实景", plan):
+            _require(views and all(re.search("融合|彩棋", v) for v in views), "缺融合场景")
+        elif re.search("双图|加白模|[+] 3D|[+]白模", plan):
+            _require(views and all("五宫格" in v for v in views)
+                     and any(v["uid"].startswith("POS-") for v in c.cards.values()), "缺五宫格或独立站位白模")
+        else:
+            _require(views and all(not re.search("五宫格|融合", v) for v in views), "单场景版式不符")
+    return result
+
+
+def _style(c):
+    from compile_episode_brief import extract_style_card
+    style = c.cfg["style"]
+    if c.chosen:
+        _require(c.chosen in (style, style.lstrip("0"), CANONICAL_DIRECTOR_CARDS.get(style, {}).get("name")),
+                 "指定影调与有效 I 锁冲突")
+    title, raw = extract_style_card(style)
+    core = [v.strip() for v in raw.splitlines() if v.strip() and not v.startswith(("```", "【STYLE"))]
+    for n, body in enumerate(c.units, 1):
+        match = re.search(r"【STYLE[^】]*】(.*?)【场景资产】", body, re.S)
+        _require(match and core and all(x in match[1] for x in core), f"段{n} 影调字段与 I 锁 {style} 不一致")
+    return title
+
+
+
+def frame_rows(body, shots, n):
+    """P3 镜行提供摄影与环境，画面表提供三个独立的可见瞬间。"""
+    rows = _table(body, r"镜\d+\s*\|", 4)
+    _require(shots and len(rows) == len(shots), f"段{n} 起始、关键帧、结束记录数量不符")
+    side = re.search(r"机位侧=([^；\n]+)", body)
+    _require(side, f"段{n} 缺机位侧")
+    side = side[1]
+    result = []
+    for i, (row, (num, _, _, line)) in enumerate(zip(rows, shots), 1):
+        tag = f"段{n}镜{i}"
+        _require(row[0] == f"镜{i}" and num == i and not re.search(r"同上|待补|同前|沿用上镜|[{}]", "".join(row)),
+                 tag + " 画面记录错位或缺可见状态")
+        change = re.search(r"机位侧=([^；\n]+)", line)
+        if change:
+            side = change[1]
+        spec = re.split(r"[\]】］]\s*", line.split("画面主体：")[0])[-1].rstrip("。 ")
+        parts = re.split(r"\s*[・·]\s*", spec)
+        bg = line.partition("背景：")[2].partition("声音：")[0].partition("；后续光变：")[0].strip(" 。")
+        _require(len(parts) >= 4 and bg, tag + " 缺摄影或环境")
+        camera = "，".join([parts[0], parts[1], "机位在" + side, *parts[2:], bg]) + "。"
+        result.append((parts[0], camera, *row[1:]))
+    return result
+
+
+def frame_cells(frames, previous=None, preview=False):
+    if previous is not None:
+        a, b = previous[-1], frames[0]
+        _require(a[4] == b[2], "连续切点前镜结束与后镜起始不同")
+        _require(b[2] != b[3], "衔接板发展格重复起势")
+        return ["末态，" + a[1] + a[4], "起势，" + b[1] + b[2], "发展，" + b[1] + b[3]]
+    return [(f"〔镜{i} {f[0]}〕" if preview else "") + f[1] + f[3] for i, f in enumerate(frames, 1)]
+
+
+def check_cells(text, expected, tag):
+    actual = re.findall(r"^\s*第\s*(\d+)\s*格\s*[：:]\s*([^\n]+)", text, re.M)
+    _require(len(actual) == len(expected), tag + " 格数与 P3 不符")
+    for i, (cell, target) in enumerate(zip(actual, expected), 1):
+        _require(cell == (str(i), target), f"{tag}第{i}格与 P3 摄影、环境或画面状态不一致")
+
+
+def check_preview_frames(text, frames):
+    sections = list(re.finditer(r"^##\s+段\s*(\d+)\b.*$", text, re.M))
+    _require(len(sections) == len(frames), "预演段数与 P3 不符")
+    for i, m in enumerate(sections, 1):
+        _require(int(m[1]) == i, "预演段序错误")
+        body = text[m.end():sections[i].start() if i < len(sections) else None]
+        check_cells(body, frame_cells(frames[i-1], preview=True), f"预演段{i}")
+
+
+def _visual(c):
+    """逐格人工签验，文本交付可待图。签验与图文件及整板预期绑定。"""
+    import hashlib
+    boards = {}
+    for n, frames in enumerate(c.frames, 1):
+        if "+黑白预演" in c.board:
+            boards[f"预演段{n}"] = frame_cells(frames, preview=True)
+    for slot, card in c.cards.items():
+        if card["uid"].startswith(("BRG-", "STB-")):
+            boards[slot] = re.findall(r"^第\d+格：(.+)$", card["body"], re.M)
+    if not boards:
+        return None
+    file = "_内部/故事板逐格验收.md"
+    records = _table(_source(c.home, file), r"(?:图|预演段)\d+\s*\|", 6)
+    expected = {(name, f"格{i}") for name, cells in boards.items() for i in range(1, len(cells)+1)}
+    signed, images, states = 0, {}, {}
+    for name, cell, state, rel, digest, note in records:
+        tag = name + cell
+        _require((name, cell) in expected, tag + " 重复或多余")
+        expected.remove((name, cell))
+        _require(states.setdefault(name, state) == state, tag + " 同板不能部分签验")
+        delivery = name in c.cards and ((c.auto and c.cfg["mode"] == "M2") or
+                    re.search(r"✅|已生成|已验收|已挂载|已就绪", c.cards[name]["fields"][7]))
+        if state in ("待生成", "旧样待复核"):
+            _require(not delivery and rel == digest == "无", tag + " 正式挂图缺逐格签验")
+            continue
+        _require(state == "通过" and note not in ("无", "通过", "待核"), tag + " 未通过或缺人工画面观察")
+        path = (c.home / rel).resolve()
+        _require(not Path(rel).is_absolute() and c.root in path.parents and path.is_file() and path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"),
+                 tag + " 缺验收图片")
+        if name not in images:
+            _require(path.stat().st_size and all(p != path for p, _ in images.values()), tag + " 图片为空或跨板混用")
+            images[name] = path, hashlib.sha256(path.read_bytes() + b"\0" + "\n".join(boards[name]).encode()).hexdigest()
+        _require(images[name] == (path, digest), tag + " 图或画面说明变更，须复验")
+        signed += 1
+    _require(not expected, f"缺逐格验收记录 {sorted(expected)[:3]}")
+    return f"人工验收通过 {signed} 格，未验收 {len(records)-signed} 格。文本通过不代表图面通过"
+
+
+def _blocking(c):
+    rows = _table(c.director, r"调度\d+", 4)
+    _require([r[0] for r in rows] == [f"调度{i}" for i in range(1, len(c.segments)+1)],
+             "缺逐段主动权、空间位移与道具交接")
+    count = 0
+    for n, (duration, body) in enumerate(c.segments, 1):
+        for label in ("机位侧=", "画框映射=", "固定可见锚=", "轴线锁定"):
+            _require(label in body, f"段{n} 缺{label}")
+        shots = c.gate.parse_shots(body)
+        _require(shots, f"段{n} 无时间轴镜头")
+        cursor = 0
+        for i, (num, start, stop, line) in enumerate(shots, 1):
+            tag = f"段{n}镜{i}"
+            _require(i == num and start == cursor and stop > start,
+                     tag + " 镜号重复、时钟重叠或断档")
+            _require(all(field in line for field in ("画面主体：", "背景：", "声音："))
+                     and len(re.split(r"[・·]", line.split("画面主体：")[0])) >= 4,
+                     tag + " 缺景别、焦段、机位、运镜或画声内容")
+            cursor = stop
+        _require(cursor == duration, f"段{n} 镜头时钟与段长不符")
+        if c.units:
+            _require(shots == c.gate.parse_shots(c.units[n-1]), f"段{n} 导演镜行与投喂镜行不一致")
+        count += len(shots)
+    return f"{len(rows)} 段 {count} 镜，时钟、机位、调度和道具记录"
+
+
+def _boards(c):
+    if c.cfg["mode"] == "M0":
+        _require(not c.auto, "M0 无图不能自动挂载故事板")
+    board = _source(c.home, "故事板/视频参考故事板.md")
+    grids = set()
+    for n, (_, body) in enumerate(c.segments, 1):
+        total = len(c.gate.parse_shots(body))
+        match = re.search(r"^(图\d+) · (.*格\d+对镜\d+.*)$", body, re.M)
+        _require(match and match[0] in board, f"段{n} 导演稿与参考板缺相同格镜映射")
+        slot = match[1]
+        mapping = re.findall(r"格(\d+)对镜(\d+)", match[2])
+        _require(mapping == [(str(i), str(i)) for i in range(1, total+1)], f"段{n} 格镜错位")
+        if c.cfg["mode"] == "M0":
+            _require(slot not in grids, "逐镜板编号重复")
+            grids.add(slot)
+            continue
+        card = c.cards.get(slot)
+        _require(slot not in grids and card and card["uid"].startswith("STB-")
+                 and card["fields"][4] == str(n) and card["uid"] in board,
+                 f"段{n} 逐镜板接线错误 {slot}")
+        grids.add(slot)
+        _require("【无文字故事板】" in card["body"] and
+                 re.findall(r"第(\d+)格[：:]", card["body"]) == [str(i) for i in range(1, total+1)],
+                 f"段{n} {slot} 资产卡格数、顺序或类型错误")
+        check_cells(card["body"], frame_cells(c.frames[n-1]), f"段{n}{slot}")
+        if c.units and c.auto:
+            _require(f"@{slot}，" in c.units[n-1], f"段{n} P4 未挂载 {slot}")
+    _require(c.cfg["mode"] == "M0" or grids == {s for s, v in c.cards.items() if v["uid"].startswith("STB-")}, "逐镜板有多余记录")
+    pattern = r"^> 段(\d+)动作衔接：(.*)$"
+    cuts = re.findall(pattern, board, re.M)
+    _require(not c.feed or cuts == re.findall(pattern, c.feed, re.M), "故事板与投喂稿切点不一致")
+    _require(sorted(int(i) for i,_ in cuts) == list(range(2, len(c.segments)+1)), "切点登记缺失或重复")
+    bridges = set()
+    for num, slot in cuts:
+        if re.fullmatch(r"非连续（[^（）]+）", slot):
+            continue
+        if c.cfg["mode"] == "M0":
+            _require(slot not in bridges and slot in board and "三格" in board, "缺独立三格衔接板")
+            bridges.add(slot)
+            continue
+        v = c.cards.get(slot)
+        _require(v and slot not in bridges and v["uid"].startswith("BRG-") and v["uid"] in board
+                 and v["fields"][4] == f"{int(num)-1}、{num}" and "【跨段动作衔接故事板】" in v["body"]
+                 and re.findall(r"第(\d+)格[：:]", v["body"]) == ["1","2","3"],
+                 f"段{num} 衔接板类型、三格或相邻段错误")
+        check_cells(v["body"], frame_cells(c.frames[int(num)-1], c.frames[int(num)-2]), f"段{num}{slot}")
+        bridges.add(slot)
+    _require(c.cfg["mode"] == "M0" or bridges == {s for s,v in c.cards.items() if v["uid"].startswith("BRG-")}, "衔接板与切点数量不符")
+    if "+技术标注" in c.board:
+        _require("TECHNICAL_ANNOTATED" in board, "缺选定的技术标注版")
+    return f"{len(grids)} 张逐镜板、{len(bridges)} 张衔接板"
+
+
+def _feed(c):
+    for n, unit in enumerate(c.units, 1):
+        if c.segments:
+            _require(c.gate.parse_shots(unit) == c.gate.parse_shots(c.segments[n-1][1]), f"段{n} 投喂镜行偏离 P3")
+        labels = ("画幅风格", "场景资产", "核心人物", "站位声明", "时间轴分镜", "音效", "强制禁止项")
+        fields = re.findall(r"^【(" + "|".join(labels) + r")】", unit, re.M)
+        _require(tuple(fields) == labels and c.gate.parse_shots(unit), f"段{n} 七段式缺失、重复或无镜头")
+    return f"{len(c.units)} 组七段式投喂单元"
+
+
+def _previs(c):
+    if "+黑白预演" not in c.board:
+        return None
+    _require("[预演故事板](故事板/预演故事板.md)" in c.feed, "P4 缺预演附件链接")
+    _require("本段要验" in _source(c.home, "故事板/预演故事板.md"), "预演缺验收要点")
+    if c.segments:
+        check_preview_frames(_source(c.home, "故事板/预演故事板.md"), c.frames)
+    return "黑白预演已关联，逐段检查由 P45 执行"
+
+
+def _reference(c):
+    errors, _ = c.gate.check_storyboards(c.feed, c.units)
+    _require(not errors, " / ".join(errors))
+    return "投喂方式、逐镜用途及切点关联"
+
+
+def _wiring(c):
+    if c.cfg["mode"] == "M0":
+        return None
+    for n, body in enumerate(c.units, 1):
+        refs = re.findall(r"(@//(?:chr|scn|prp|pos|stb|brg)/\d{3,})\s+[^@（\n]+（(图\d+)(?=[，）])", body)
+        _require(len(refs) == body.count("@//"), f"段{n} 资产编码或本集图号格式错误")
+        for code, slot in refs:
+            card = c.cards.get(slot)
+            _require(card and card["fields"][1] == code
+                     and str(n) in re.findall(r"\d+", card["fields"][4]), f"段{n} {code} 与{slot}或登记段落不符")
+    return "六类全剧编码、本集图号与引用段落"
+
+
+def _continuity(c):
+    log = _source(c.home, "_内部/连续性复核.md")
+    series = _source(c.root, "全剧管理/02_全剧连续性台账.md")
+    number = re.search(r"\d+", c.ep)[0]
+    _require(c.ep in series or re.search(rf"(?<!\d){number}\s*→|→\s*{number}(?!\d)", series),
+             "全剧台账缺本集交接")
+    for n in range(1, len(c.segments)+1):
+        record = re.search(rf"^### 段{n}\s*\n(.*?)(?=^##|\Z)", log, re.S | re.M)
+        _require(record, f"段{n} 缺环境复核")
+        for state in ("环境起点", "环境落点"):
+            _require(re.search(state + r"：时间=.+；光影=.+；天气=.+；声音=.+", record[1]),
+                     f"段{n} 缺{state}")
+    if len(c.units) > 1:
+        states = lambda s: re.findall(r"^> 段\d+表演(?:起点|落点|转场)：.+$", s, re.M)
+        _require(states(log) and states(log) == states(c.feed), "表演交接与投喂稿不一致")
+        errors, _ = c.gate.check_performance(c.feed, c.units)
+        _require(not errors, " / ".join(errors))
+    return "跨集交接、逐段环境与动作状态"
+
+
+
 CONTRACT_ITEMS_FULL = [
-    ("CT1-P0A", "P0A 前置五道锁基准表", "short-drama-director/SKILL.md §〇",
-     "含 〇·1 素材来源 / A 模型 / B 画幅 / C 交付 / D 段缝 / I 画风锁 / M 素材形态"),
-    ("CT1-P0B", "P0B 导演决策《情绪锚点表》", "sd-decision-engine/references/emotion-anchor-table.md + forbidden-zone-whitelist.md",
-     "含 情境 ID (E01~E15) + 80/15/5 机位组合锁 + 构图雷区 A 类解锁 / B 类规避"),
-    ("CT1-P1A", "P1 《世界锚卡》与《人物锚卡》", "sd-script-engine/references/story-bible-and-ip.md §1.11",
-     "世界锚卡含年代/地域/禁用与必现元素；人物锚卡含年龄锚 + 体型锚(身高/头身比) + 身份外观三件套 + 反漂移清单"),
-    ("CT1-P1B", "P1 《因果与关系表》与《称呼账本》", "sd-script-engine/references/dialogue-naturalization.md",
-     "因果表每场必写明确「溃败方」（公理7）；称呼账本含前态/后态/禁称"),
-    ("CT1-P1C", "P1/P3 《角色表演主档案》", "short-drama-director/references/acting-direction.md",
-     "每位主要角色一份：含内在驱动引擎 + Voice Lock 英文声线标签 + 习惯动作账本 + 眼神生命 + 「然而，当…」破功句"),
-    ("CT2-P2L", "P2 资产三清单与状态汇总表", "sd-asset-engine/references/three-list-extraction.md",
-     "文档A 角色清单 / 文档B 道具清单 / 文档C 场景清单 + Step 3.5 素材清单状态汇总表"),
-    ("CT2-CHR", "P2 角色四格无脸立绘提示词（防简笔糊弄）", "sd-asset-engine/references/character-portrait-templates.md",
-     "每角色必含：全图共 4 格 + ①面部特写唯一清晰脸 + ②③④无脸全身(featureless face,含头含鞋) + 身份外观三件套 + 五官10项锁定 + 图底声纹锚 + Voice Description 英文标签 + 负向词"),
-    ("CT2-SCN", "P2 场景母版 + 3×3 九宫格 8 字段提示词（防简笔糊弄）", "sd-asset-engine/references/scene-grid-template.md + asset-spatial-ledger.md §四",
-     "必含：场景空间事实五件事(坐标系/SET_STATE/空气介质/尺度/年代锚) + ① 16:9 无人场景母版 + ② 3×3 九宫格完整 8 字段(含摄影机矩阵与标注降级条款)"),
-    ("CT2-PRP", "P2 道具四格设定图提示词（防简笔糊弄）", "sd-asset-engine/references/prop-template.md",
-     "每个核心道具必含：全图共 4 格(①正面/②45°侧视/③顶部俯视/④细节特写) + 禁止出现手/人物剪影 + negative prompt"),
-    ("CT3-STY", "I 锁画风正主出处核验（防常识手搓假短语）", "short-drama-director/references/style-bible/director-param-library.md + style-prefix-blocks.md",
-     "选定导演卡时必须原样提取 style-bible 对应卡号的正主美学短语与 11 槽位段8/段9，严禁凭印象手搓近似词"),
-    ("CT4-BLK", "P3 场面调度层（坐标系·权力几何·道具台账）", "short-drama-director/references/blocking-direction.md",
-     "含全场唯一空间坐标系文字平面图 + 各段初始位与位移增量 + 权力几何演进表 + 关键道具持有/手位/落点台账"),
-    ("CT4-SBD", "P3 九字段分镜与故事板图 CLEAN_GRID + 图形化交付清单", "sd-storyboard-engine/SKILL.md §五 + storyboard-sheet-template.md",
-     "逐镜九字段标准分镜 + 每段一张故事板图 CLEAN_GRID(文戏2×2四宫格/打戏2×3六宫格，面板1~4/6) + P3 图形化交付清单"),
-    ("CT5-P4F", "P4 相邻段边界推荐表 + 七段式投喂词 + 外挂回执头", "short-drama-director/references/segment-splicing.md + model-adapters.md §5",
-     "顶部三行【外挂激活回执头】+ 相邻段边界推荐表(含段缝景别差) + N 组完整七段式投喂词"),
-    ("CT5-P45", "P4.5 《预演故事板》· 条件必出（★审计补丁P1 新增）", "sd-storyboard-engine/references/p45-previs-storyboard.md",
-     "触发条件（任一命中）：① 单段【站位声明】具名 ≥3 人同框 ② 全集 ≥2 个不同 @//scn/ 场景（跨空间）③ 单段内跨 2 场。"
-     "触发则必附 {项目名}-预演故事板.md，并在主稿交付清单列「预演故事板：段n~段m ✅ / ⛔未附（理由）」；未触发须显式写豁免理由"),
-    ("CT6-P5Q", "P5 《素材接线单》+ 机检报告 + 《跨镜连续性台账》", "short-drama-director/references/asset-delivery-modes.md + sd-qc-engine/references/continuity-ledger.md",
-     "M1 必附《素材接线单》(含只控制什么/不控制什么) + 双门机检结果 + 逐段《跨镜连续性台账》(SET_STATE/CHAR_STATE/出口帧)"),
+    Contract("CT1-P0A", "立项凭证", "short-drama-director/SKILL.md", "全剧配置、时长策略、台词权限、本集覆盖及已核对版本", ALL, _p0),
+    Contract("CT1-P0B", "导演决策", "sd-decision-engine/references/emotion-anchor-table.md", "逐段情绪锚点与机位依据", DRAW, _emotion),
+    Contract("CT1-P1A", "世界与人物依据", "sd-script-engine/references/story-bible-and-ip.md", "全剧创作索引、原始材料、分集剧本回签与保护清单", FULL, _world),
+    Contract("CT1-P1B", "因果与称呼", "sd-script-engine/references/dialogue-naturalization.md", "关系前后态、触发原因、称呼和禁称", FULL, _relation),
+    Contract("CT1-P1C", "角色表演档案", "short-drama-director/references/acting-direction.md", "按基础角色编号继承驱动、声线、动作、眼神和失态条件", FULL, _acting),
+    Contract("CT2-M0", "无图模式", "short-drama-director/references/asset-delivery-modes.md", "M0 不挂图", ALL, lambda c: "无图" if c.cfg["mode"] == "M0" else None),
+    Contract("CT2-P2L", "资产登记与状态", "sd-asset-engine/references/three-list-extraction.md", "全剧索引与分集接线单，按需分类", DRAW + ("agent-bundle",), _inventory),
+    Contract("CT2-REF", "素材来源", "short-drama-director/references/asset-delivery-modes.md", "新建完整、复用只接线、变体回查母版", ALL, _routes),
+    Contract("CT2-CHR", "角色定妆", "sd-asset-engine/references/character-portrait-templates.md", "按锁定四格或八格检查基础卡", BUNDLE, lambda c: _asset(c, ("CHR",))),
+    Contract("CT2-SCN", "场景及站位", "sd-asset-engine/references/scene-grid-template.md", "按锁核对单场景、五宫格加白模或融合图", DRAW + ("agent-bundle",), _scene),
+    Contract("CT2-PRP", "道具形制", "sd-asset-engine/references/prop-template.md", "单体静物或按需多视图", BUNDLE, lambda c: _asset(c, ("PRP",))),
+    Contract("CT3-STY", "有效影调", "short-drama-director/references/style-bible/style-prefix-blocks.md", "逐段比对现行影调卡或自定义画风", BUNDLE, _style),
+    Contract("CT4-BLK", "导演分镜与场面调度", "short-drama-director/references/blocking-direction.md", "镜号、时钟、构图、主动权与持物变化", DRAW, _blocking),
+    Contract("CT4-SBD", "无文字逐镜板与切点衔接板", "sd-storyboard-engine/references/storyboard-sheet-template.md", "按 P3 逐格比对关键帧、接线与连续动作三格", DRAW, _boards),
+    Contract("CT4-VIS", "故事板逐格视觉验收", "sd-qc-engine/references/machine-check-manual.md", "分集逐格登记，正式挂图核对图片与画面版本及人工结论", FULL, _visual),
+    Contract("CT5-P4F", "七段式投喂稿", "short-drama-director/references/model-adapters.md", "逐段核对七栏与时间轴，内部回执不计入七栏", FEED, _feed),
+    Contract("CT5-SBD", "视频参考图用途", "sd-feed-engine/references/feed-mode-and-gates.md", "按关联方式核对逐镜板、切点前后格及用途", FEED, _reference),
+    Contract("CT5-P45", "黑白预演", "sd-storyboard-engine/references/p45-previs-storyboard.md", "已选时读取故事板/预演故事板.md，QC 另执行 P45", FEED, _previs),
+    Contract("CT6-WIR", "分集挂载", "sd-feed-engine/references/asset-mapping-and-rules.md", "逐段核对引用类型、图号与接线单", FEED, _wiring),
+    Contract("CT6-LED", "全剧及分集连续性", "sd-qc-engine/references/continuity-ledger.md", "全剧交接和分集环境、表演起落点", FULL, _continuity),
 ]
 
 
+def contracts(scope):
+    return [item for item in CONTRACT_ITEMS_FULL if scope in item.scopes]
+
+
+def contract_errors(items):
+    errors = []
+    seen = set()
+    for item in items:
+        if item.code in seen or not re.fullmatch(r"CT[1-6]-[A-Z0-9]+", item.code):
+            errors.append("契约码重复或非法 " + item.code)
+        seen.add(item.code)
+        if not callable(item.check) or "full-project" not in item.scopes or set(item.scopes) - set(ALL):
+            errors.append("缺实现或范围错误 " + item.code)
+        if not (Path(SUITE_DIR) / item.authority).is_file():
+            errors.append("权威文件缺失 " + item.code)
+    return errors
+
+
+def audit_series(folder, scope, director=None, feed_text=None):
+    """Read the source for each stage separately. Never use a previous report as evidence."""
+    from types import SimpleNamespace
+    import check_locks
+    from episode_assets import resolve_episode
+    sys.path.insert(0, str(Path(SUITE_DIR) / "sd-feed-engine/scripts"))
+    try:
+        import gate_check
+    finally:
+        sys.path.pop(0)
+    home = Path(folder).resolve()
+    c = SimpleNamespace(home=home, root=home.parent, scope=scope, gate=gate_check, cards={},
+                        chosen=director, units=[], feed="", segments=[], script="", roles=set())
+    try:
+        _require(scope in ALL, "未知项目检查范围")
+        c.cfg = check_locks.episode_config(home / check_locks.PLAN)
+        ep = re.match(r"第\d+集", home.name)
+        _require(ep, "目录缺集号")
+        c.ep = ep[0]
+        c.board = c.cfg["values"]["故事板"]
+        c.auto = c.board.endswith("自动关联")
+        if scope != "p3" or (home / "04_分镜投喂提示词.md").exists():
+            c.feed = _source(home, "04_分镜投喂提示词.md") if feed_text is None else feed_text
+            if "## P2 ·" in c.feed and "## P4 ·" in c.feed:
+                # validate_prompt may have joined the asset cards in memory.
+                c.feed = c.feed.partition("## P2 ·")[0] + "## P4 ·" + c.feed.partition("## P4 ·")[2]
+            check_locks.feed_config(home / "04_分镜投喂提示词.md", c.feed)
+            c.units = [body for _, body in gate_check.parse_units(c.feed)]
+            _require(c.units, "投喂单元为空")
+    except (OSError, ValueError) as error:
+        return ["CT1-P0A " + str(error)], [], []
+    try:
+        if c.cfg["mode"] != "M0":
+            wiring = _source(home, "02_素材接线单.md")
+            if c.feed:
+                _require("[分集接线单](02_素材接线单.md)" in c.feed, "接线单引用缺失")
+            c.text = resolve_episode(home / "02_素材接线单.md", wiring, cards=c.cards)
+            c.roles = {v["base_id"] for v in c.cards.values() if v["uid"].startswith("CHR-")}
+        else:
+            _require("@//" not in c.feed, "M0 禁止挂图")
+            c.text = ""
+    except (ValueError, OSError) as error:
+        return ["CT2-REF " + str(error)], [], []
+    if scope in DRAW or (home / "03_导演分镜.md").is_file():
+        try:
+            c.director = _source(home, "03_导演分镜.md")
+            check_locks.check_spoken(c.cfg, c.director)
+            c.segments = _segments(c.director)
+            c.frames = [frame_rows(body, c.gate.parse_shots(body), n)
+                        for n, (_, body) in enumerate(c.segments, 1)]
+            _require(not c.units or len(c.segments) == len(c.units), "导演稿与 P4 段数不同")
+            _require(not c.cfg["times"] or [d for d,_ in c.segments] == c.cfg["times"], "导演稿段长与立项不符")
+        except (ValueError, OSError) as error:
+            return ["CT4-BLK " + str(error)], [], []
+    if scope == "full-project":
+        try:
+            c.script = _source(home, "01_polished/POLISHED_SCRIPT.md")
+        except (OSError, ValueError) as error:
+            return ["CT1-P1A " + str(error)], [], []
+    failed, passed, notes = [], [], []
+    for item in contracts(scope):
+        try:
+            if c.cfg["mode"] == "M0" and item.code.startswith("CT2-") and item.code != "CT2-M0":
+                result = None
+            else:
+                result = item.check(c)
+            if result is None:
+                notes.append(item.code + " 不适用")
+            else:
+                passed.append(f"{item.code} {result}")
+        except (ValueError, OSError) as error:
+            failed.append(f"{item.code} {error}")
+    return failed, notes, passed
+
+
 def print_init_checklist(mode="full", director=None, delivery=None):
-    print("# 📋 Short-Drama Director 全流程交付契约核销表（开工必建 · 交付必核）")
+    print("# 📋 Short-Drama Director 全流程交付契约核销表（通用定义 · 按需查看）")
     print("")
     print("> **铁律**：`validate_prompt.py` 报 `PASSED` 只代表「P4 投喂块语法合格」，**绝不代表全流程交付完成**！")
-    print("> 开工前必须先建本表；每写完一节必须回对照「权威源文件路径」与「必现结构指纹」打 `[x]`；")
-    print("> 交付前必须跑 `python3 short-drama-director/scripts/audit_contract.py <稿件.md>` 全绿放行。")
+    print("> 按本集适用范围对照「权威源文件路径」与「必现结构指纹」记录结果，分集不复制空表。")
+    print("> 交付前必须跑 `python3 short-drama-director/scripts/audit_contract.py <分集目录>/04_分镜投喂提示词.md --delivery full-project` 并完成人工复核。")
     print("")
+    print(f"> 检查范围：{delivery or mode}。分集按各文件核验，旧合稿只检查可见结构。\n")
     print("| 状态 | 契约码 | 阶段交付物 | 唯一权威源文件（必须回读，禁凭印象手搓） | 必现结构指纹（机检核销项） |")
     print("| :--- | :--- | :--- | :--- | :--- |")
-    print(f"> 检查范围：{delivery or mode}；本工具仅检查结构指纹，不证明语义核销。")
-    for code, title, ref_path, fp in CONTRACT_ITEMS_FULL:
-        if delivery == "feed-only" and code not in ("CT5-P4F", "CT6-P5Q"):
+    for item in contracts(delivery or "full-project"):
+        if not delivery and mode == "board-lite" and item.code in ("CT1-P0B", "CT1-P1B", "CT4-BLK"):
             continue
-        if delivery == "agent-bundle" and not code.startswith(("CT2-", "CT3-", "CT5-", "CT6-")):
-            continue
-        if delivery in ("feed-only", "agent-bundle") and code == "CT6-P5Q":
-            code, title = "CT6-WIR", "M1 素材接线单"
-            fp = "仅检查素材接线单及控制什么/不控制什么指纹；不要求完整 P5 台账"
-        if mode == "board-lite" and code in ("CT1-P0B", "CT1-P1B", "CT4-BLK"):
-            continue
-        print(f"| `[ ]` | `{code}` | **{title}** | `{ref_path}` | {fp} |")
+        print(f"| 适用时检查 | {item.code} | {item.title} | {item.authority} | {item.requirement} |")
     if director:
         print("\n## 🎨 指定导演卡正主参数提取指引（严禁凭常识手搓）")
         d_key = str(director).strip().zfill(2) if str(director).strip().isdigit() else str(director).strip()
@@ -126,13 +605,13 @@ def print_init_checklist(mode="full", director=None, delivery=None):
             k, v = matched
             print(f"- **锁定卡号**：`{k} {v['name']}`")
             print(f"- **权威源位置**：`short-drama-director/references/style-bible/director-param-library.md` + `style-prefix-blocks.md`")
-            print(f"- **必现正主指纹词**：`{' / '.join(v['keywords'])}`")
+            print(f"- **旧稿识别词（分集逐段比对有效影调卡）**：`{' / '.join(v['keywords'])}`")
             print(f"- **自动提取命令**：`python3 short-drama-director/scripts/style-lock-ladder.py --card {k}`")
         else:
-            print(f"- 请运行 `python3 short-drama-director/scripts/style-lock-recommend.py` 或查阅 `director-style-catalog-74.md` 提取 `{director}` 的正主槽位。")
+            print(f"- 请运行 `python3 short-drama-director/scripts/style-lock-recommend.py` 或查阅 `style-bible/style-prefix-blocks.md` 提取 `{director}` 的正主槽位。")
 
 
-# ★P2 补丁：投喂单元默认也要带资产提示词（SKILL L141「md 正文只放两样：资产提示词 + 分镜提示词」）。
+# 以下为旧合稿的另册声明兼容逻辑。分集通过接线单回查全剧资产。
 #   只有在主稿显式声明"资产已另册"时才免核 CT2——否则"另册"和"根本没写"在文字上无法区分。
 ASSET_ELSEWHERE_RE = re.compile(
     r"资产另册|资产提示词见|资产提示词分|人物立绘提示词|场景提示词\.md|人物与场景提示词")
@@ -142,7 +621,7 @@ def _asset_elsewhere(text):
     return bool(ASSET_ELSEWHERE_RE.search(text or ""))
 
 
-def _audit_p0a_locks(text, mode="full", base_dir=None):
+def _audit_p0a_locks(text, mode="full", base_dir=None, locks=None):
     """CT1-P0A 实现（2026-11-25 补 · 原为仅声明无实现的幽灵项）。
 
     核销口径：P0A 锁台账必须存在，且每项锁 src=user（用户勾选/用户原话凭证）。
@@ -161,6 +640,12 @@ def _audit_p0a_locks(text, mode="full", base_dir=None):
         return [], ["CT1-P0A 无法加载 check_locks.py（%s）——锁凭证核销不可用" % exc], []
 
     ledger_text = text or ""
+    if base_dir and "锁台账见：" + check_locks.PLAN in text:
+        try:
+            cfg = check_locks.episode_config(os.path.join(base_dir, check_locks.PLAN))
+            ledger_text = cfg["ledger"] + "\n" + text
+        except (ValueError, OSError) as error:
+            return [], [f"CT1-P0A {error}"], []
     if "<!-- LOCK-LEDGER:BEGIN -->" not in ledger_text:
         ref = re.search(r"锁台账见[:：]\s*([^\s|，,（）()」]+)", ledger_text)
         if ref and base_dir:
@@ -182,6 +667,8 @@ def _audit_p0a_locks(text, mode="full", base_dir=None):
         or re.search(r"段\s*[2-9]\s*[·:：]", ledger_text)
         or re.search(r"段\s*[2-9]\s*\(", ledger_text)
     )
+    if locks is not None:
+        locks["故事板"] = _extract_lock_value(ledger_text, ("故事板",))
     ok, fails, warns = check_locks.audit_text(ledger_text, multi_segment=multi)
 
     passed, issues, out_warns = [], [], []
@@ -225,6 +712,9 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
         raise ValueError(f"未知交付范围：{delivery}")
     if mode not in ("auto", "full", "board-lite"):
         raise ValueError(f"未知审计模式：{mode}")
+    if base_dir and delivery in ("full-project", "agent-bundle", "feed-only") and (
+            (Path(base_dir) / "00_分集立项.md").is_file() or "锁台账见：00_分集立项.md" in text):
+        return audit_series(base_dir, delivery, director, feed_text=text)
     if delivery == "full-project":
         mode = "full"
     issues = []
@@ -250,10 +740,12 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
             mode = "full"
 
     # 1. CT1: P0 & P1 anchors and acting profiles
-    # ★ 2026-11-25 补实现：CT1-P0A 原为「幽灵项」——契约表第 1 条声明 P0A 前置五道锁基准表，
+    # ★ 2026-11-25 补实现：CT1-P0A 原为「幽灵项」——契约表第 1 条声明 P0A 有效立项与凭证，
     #   但全文件只有声明、没有一行实现代码，于是「执行者自己写一张锁表就 PASS」。
     #   用户连续三次追责「强制锁未弹卡、按默认值代填」的根因即在于此。现改由 check_locks.py 硬核销。
-    _p0a_p, _p0a_i, _p0a_w = _audit_p0a_locks(text, mode, base_dir)
+    locks = {}
+    _p0a_p, _p0a_i, _p0a_w = _audit_p0a_locks(text, mode, base_dir, locks)
+    board = locks.get("故事板", "")
     passed.extend(_p0a_p)
     issues.extend(_p0a_i)
     warns.extend(_p0a_w)
@@ -284,6 +776,11 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
     if _is_m0_pure:
         passed.append("CT2-M0 纯提示词形态（M0 · 无图号）豁免资产出图提示词")
     else:
+      inherited = set()
+      if re.search(r"\|\s*处理\s*\|\s*母版\s*\|", text):
+          import check_asset_blocks as assets
+          failures, inherited, _, _ = assets.check_asset_routes(text, assets.split_blocks(text))
+          issues.extend("CT2-REF " + msg for msg in failures)
       has_chr_template = (
           (
               "全图共4格" in _tn
@@ -297,7 +794,9 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
               and ("声线锚定" in _tn or "voicedescription" in _tnl)
           )
       )
-      if has_chr_template:
+      if "chr" in inherited:
+          passed.append("CT2-CHR 按复用与变体清单核对，无新建模板")
+      elif has_chr_template:
           passed.append("CT2-CHR 角色四格无脸立绘提示词命中结构指纹（4格/无脸全身/五官10项/Voice标签；不证明模板完整性）")
       else:
           issues.append(
@@ -341,7 +840,9 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
           has_scn_template = has_scn_grid or has_scn_single or has_scn_fused
           _scn_pass_msg = "CT2-SCN 场景资产提示词命中权威模板结构指纹（不证明模板完整性）"
 
-      if has_scn_template:
+      if "scn" in inherited:
+          passed.append("CT2-SCN 按复用与变体清单核对，无新建模板")
+      elif has_scn_template:
           passed.append(_scn_pass_msg)
       else:
           issues.append(
@@ -358,7 +859,9 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
           and ("单体静物" in _tn or "单张" in _tn or "正面视图" in _tn and "45°侧视图" in _tn and "俯视图" in _tn)
           and ("禁止手持" in _tn or "不出现人物、人手" in _tn)
       )
-      if has_prp_template:
+      if "prp" in inherited:
+          passed.append("CT2-PRP 按复用与变体清单核对，无新建模板")
+      elif has_prp_template:
           passed.append("CT2-PRP 道具设定图提示词命中结构指纹（默认单张单体静物或按需4格；不证明模板完整性）")
       else:
           issues.append(
@@ -370,7 +873,7 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
     # 3. CT3: Style-Bible canonical verification
     detected_card = director
     if not detected_card:
-        m_card = re.search(r"(?:导演卡|风格卡|I\s*锁)[^\n]{0,30}?\b(0[13467]|12|33|39|52|64)\b", text)
+        m_card = re.search(r"(?:导演卡|风格卡|I\s*锁)[^\n]{0,30}?\b(0[1-9]|1[0-9]|2[0-4])\b", text)
         if m_card:
             detected_card = m_card.group(1)
         else:
@@ -399,17 +902,13 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
         else:
             issues.append("CT4-BLK 缺失 P3 场面调度层（须含空间坐标系文字平面图与权力几何演进表，权威见 blocking-direction.md）")
 
-        _sb_lock = _extract_lock_value(text, ("故事板", "黑白素描故事板", "素描故事板"))
-        _skip_sb = bool(_sb_lock and any(k in _sb_lock for k in ("不需要", "暂不", "不出", "②")))
-        if _skip_sb:
-            passed.append("CT4-SBD 黑白素描故事板已按开场锁 8「② 暂不需要」自动豁免")
-        elif "故事板图" in text and ("面板 1" in text or "格1" in text or "宫格" in text) and "图形化交付清单" in text:
-            passed.append("CT4-SBD P3 黑白素描故事板图 CLEAN_GRID 与《P3 图形化交付清单》在位")
+        if ("【无文字故事板】" in text and "图形化交付清单" in text
+                and re.search(r"第\s*1\s*格[：:]", text)):
+            passed.append("CT4-SBD P3 无文字故事板与图形化交付清单在位")
         else:
-            issues.append(
-                "CT4-SBD 缺失 P3《黑白素描故事板图 CLEAN_GRID》（含面板/宫格拆解）或《P3 图形化交付清单》"
-                "（权威见 sd-storyboard-engine/references/storyboard-sheet-template.md；若用户不需要请在开场锁 8 选「② 暂不需要」）"
-            )
+            issues.append("CT4-SBD 缺 P3 CLEAN_GRID 无文字故事板逐格提示词或图形化交付清单")
+        if "+技术标注" in board and "TECHNICAL_ANNOTATED" not in text:
+            issues.append("CT4-SBD 缺已选技术标注版")
 
     # 5. CT5: P4 Feed blocks & segment boundary table
     if "【时间轴分镜】" in text and "【站位声明】" in text:
@@ -417,50 +916,40 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
     else:
         issues.append("CT5-P4F 缺失 P4 七段式投喂提示词主体")
 
-    # 5b. CT5-P45 预演故事板（★审计补丁P1 新增 · 治「规则写了但没有任何门，永远不出」）
-    #   旧态：P4.5 在 SKILL.md 里被定义为「可选附加件 · 默认不附」，契约 14 项里没有它，
-    #   机检也不数同框人数 → 用户不点名就 100% 不出（实测漏出）。
-    #   现态：把它的三个触发条件**机检化**，命中不出即 FAIL。
-    _p45_names, _p45_scns, _p45_crossseg = set(), set(), 0
-    for _blk45 in re.findall(r"【站位声明】[：:]?([^\n]*)", text):
-        _ns45 = set(re.findall(r"@([^\s@（）()【】，、；;：:]+)", _blk45))
-        if len(_ns45) >= 3:
-            _p45_names.add(frozenset(_ns45))
-    # ★P4：场景识别不再只认 `@//scn/ - ` 前缀。
-    #   `@//scn/` 仅在平台真挂载了 chr/scn/prp 资产文件夹时使用；未挂载（资产还是
-    #   md 待出图）时，投喂稿写「场景名（图N / 图M）」纯图号双挂形态——旧正则对后者
-    #   返回空集，「跨 N 个场景」触发器静默失效（2026-10-22 实测：《三天》3 个场景
-    #   识别为 0，全靠「≥3 人同框」另一条触发兜着，2 人 2 场景剧本会整条漏杀）。
-    #   场景 = 双挂（母版 + 九宫格），道具 = 单挂，故按「（图N / 图M）」判场景。
-    _p45_scns = set(re.findall(r"@//scn/\s*-\s*([^（(；;\n]+)", text))  # 旧语法兼容
-    for _sblk45 in re.findall(r"【场景资产】[：:]?([^\n]+)", text):
-        for _sn45 in re.findall(r"([^；;。，、\n]+?)（图\s*\d+\s*/\s*图\s*\d+", _sblk45):
-            _p45_scns.add(_sn45.strip())
-    _p45_crossseg = text.count("【画幅风格】")
-    _p45_hit = []
-    if _p45_names:
-        _p45_hit.append("单段≥3 人同框")
-    if len(_p45_scns) >= 2:
-        _p45_hit.append(f"跨 {len(_p45_scns)} 个场景")
-    if _p45_crossseg >= 2 and _p45_hit:
-        pass
-    _sb_lock_p45 = _extract_lock_value(text, ("故事板", "黑白素描故事板", "素描故事板"))
-    _skip_sb_p45 = bool(_sb_lock_p45 and any(k in _sb_lock_p45 for k in ("不需要", "暂不", "不出", "②")))
-    if _p45_hit:
-        if _skip_sb_p45:
-            passed.append("CT5-P45 《预演故事板》已按开场锁 8「② 暂不需要」自动豁免")
-        elif "预演故事板：⛔未附" in text or "预演故事板: ⛔未附" in text:
-            passed.append("CT5-P45 《预演故事板》已显式声明豁免理由")
-        elif ("预演故事板" in text) and ("要看" in text or "本段要验" in text):
-            passed.append("CT5-P45 《预演故事板》在位（触发：" + "、".join(_p45_hit) + "）")
+    # 5b. 预演独立核销，旧二选一只控制预演。
+    if "+黑白预演" in board or board.startswith(("①", "需要")):
+        attached = "预演故事板" in text and "本段要验" in text
+        if base_dir and "[预演故事板](故事板/预演故事板.md)" in text:
+            target = os.path.join(base_dir, "故事板", "预演故事板.md")
+            if os.path.isfile(target) and os.path.realpath(target) == os.path.join(os.path.realpath(base_dir), "故事板", "预演故事板.md"):
+                with open(target, encoding="utf-8") as f:
+                    attached |= "本段要验" in f.read()
+        if base_dir:
+            for name in re.findall(r"^([^/\\:\r\n]+-预演故事板\.md)$", text, re.M):
+                path = os.path.join(base_dir, name)
+                if os.path.isfile(path) and not os.path.islink(path):
+                    try:
+                        with open(path, encoding="utf-8") as f:
+                            attached |= "本段要验" in f.read()
+                    except (OSError, UnicodeError):
+                        issues.append("CT5-P45 无法读取预演附件")
+        if attached:
+            passed.append("CT5-P45 已附所选黑白预演")
         else:
-            issues.append(
-                "CT5-P45 缺《预演故事板》（触发：" + "、".join(_p45_hit) + "）——"
-                "P4.5 是**条件必出**，不是可选：≥3 人同框 / 跨 2 场景 / 跨段长镜 任一命中就要附，"
-                "体例见 sd-storyboard-engine/references/p45-previs-storyboard.md"
-                "（一段一节 = 本段要验什么 + 叙述体故事板提示词 + 看图先看这三点）。"
-                "确实不需要时，在主稿显式写「预演故事板：⛔未附（理由）」"
-            )
+            issues.append("CT5-P45 缺已选黑白预演内容或同目录附件")
+    if board.startswith("CLEAN_GRID"):
+        if re.findall(r"^> 故事板投喂：(.*)$", text, re.M) != [board.split("；")[-1]]:
+            issues.append("CT5-SBD 故事板投喂方式缺失或与第8项不一致")
+        count = text.count("【时间轴分镜】")
+        cuts = re.findall(r"^> 段(\d+)动作衔接：(图[1-9]\d*|非连续（[^（）\n]+）)$", text, re.M)
+        if sorted(int(n) for n, _ in cuts) != list(range(2, count+1)):
+            issues.append("CT5-SBD 每个切点须登记一次衔接图或非连续原因")
+        if delivery != "feed-only":
+            if text.count("【无文字故事板】") != count or not count:
+                issues.append("CT5-SBD 每段须有一张 CLEAN_GRID")
+            links = [fig for _, fig in cuts if fig.startswith("图")]
+            if text.count("【跨段动作衔接故事板】") != len(links):
+                issues.append("CT5-SBD 衔接板数量与连续切点不符")
 
     # 6. CT6: P5 M1 Wiring Table & Continuity Ledger
     # 2026-10-14 修复（P2 级）：「只控制什么」放宽为「控制什么+不控制什么」等价变体
@@ -478,13 +967,13 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
 
     # 精简交付只核对其承诺范围，不要求 P0/P1/P3/P5 全项目档案。
     if delivery in ("feed-only", "agent-bundle"):
-        prefixes = ("CT5-", "CT6-WIR")   # CT5- 前缀已含 CT5-P4F 与 CT5-P45
-        if delivery == "agent-bundle":
-            prefixes += ("CT2-", "CT3-")
-        elif not _asset_elsewhere(text):
+        prefixes = tuple(item.code for item in contracts(delivery) if item.code != "CT1-P0A")   # CT5- 前缀已含 CT5-P4F 与 CT5-P45
+        if delivery == "feed-only" and not _asset_elsewhere(text):
             # ★P2：投喂单元的正文按 SKILL L141 必须含资产提示词；未声明"资产另册"就照核 CT2。
             #   旧行为把 CT2 一并过滤 → 「只交投喂稿」永远 PASS（2026-10-22 实测漏出资产层）。
             prefixes += ("CT2-",)
+        if "锁台账见：00_分集立项.md" in text:
+            prefixes += ("CT1-P0A",)
         issues = [item for item in issues if item.startswith(prefixes)]
         warns = [item for item in warns if item.startswith(prefixes)]
         passed = [item for item in passed if item.startswith(prefixes)]
@@ -492,6 +981,7 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
 
 
 def _self_test():
+    assert not contract_errors(CONTRACT_ITEMS_FULL), contract_errors(CONTRACT_ITEMS_FULL)
     # 1. Verify init checklist generation works
     from io import StringIO
     old_stdout = sys.stdout
@@ -516,13 +1006,20 @@ def _self_test():
         "全图共 4 格 无脸全身 featureless face 五官 10 项 Voice Description\n"
         "场景母版 九宫格摄影机矩阵 3×3 九宫格 参考场景锁定模式 标注降级条款\n"
         "道具设定图 正面视图 45° 侧视图 俯视图 禁止手持\n"
-        "场景坐标系 权力几何 故事板图 面板 1 图形化交付清单\n"
+        "场景坐标系 权力几何 故事板图 【无文字故事板】第1格：起势 图形化交付清单\n> 故事板投喂：自动关联\n"
         "【站位声明】 【时间轴分镜】\n"
         "素材接线单 只控制什么 不控制什么 连续性台账 SET_STATE\n"
         + _ledger
     )
     iss, _, pas = audit_markdown(compliant_sample, mode="full")
     assert not iss and len(pas) >= 8, f"compliant sample should pass, got {iss}"
+
+    for value, code in (("必出+黑白预演；", "CT5-P45"), ("必出+技术标注；", "CT4-SBD")):
+        case = compliant_sample.replace("必出；", value)
+        assert any(x.startswith(code) for x in audit_markdown(case, mode="full")[0])
+    legacy = compliant_sample.replace("CLEAN_GRID+连续动作必出；仅提示词；自动关联", "②暂不需要")
+    assert any(x.startswith("CT4-SBD") for x in audit_markdown(legacy.replace("【无文字故事板】", ""), mode="full")[0])
+    assert not audit_markdown(legacy, mode="full")[0]
 
     # 3. Verify sketchy / incomplete sample is caught on CT1, CT2, CT3, CT4, CT6
     sketchy_sample = (
@@ -543,10 +1040,10 @@ def _self_test():
 def main():
     ap = argparse.ArgumentParser(description="全流程交付契约与权威源核销器")
     ap.add_argument("file", nargs="?", help="待核销的 Markdown 稿件路径")
-    ap.add_argument("--init", action="store_true", help="开工前输出《全流程交付契约核销表》")
+    ap.add_argument("--init", action="store_true", help="查看通用契约定义")
     ap.add_argument("--mode", default="auto", choices=["auto", "full", "board-lite"], help="交付模式")
-    ap.add_argument("--director", default=None, help="锁定的导演卡编号或姓名（如 07 / 路阳 / 33 / 朴赞郁）")
-    ap.add_argument("--delivery", choices=["full-project", "agent-bundle", "feed-only"],
+    ap.add_argument("--director", default=None, help="锁定的导演卡编号或姓名（01 至 24 或当前影调卡名）")
+    ap.add_argument("--delivery", choices=["full-project", "agent-bundle", "feed-only", "p3"],
                     help="结构指纹范围：全项目 / 资产加投喂与接线 / 仅投喂与接线；省略保留旧模式")
     ap.add_argument("--self-test", action="store_true", help="运行内置自测")
     args = ap.parse_args()
@@ -563,33 +1060,54 @@ def main():
         print(f"[-] 文件不存在: {args.file}", file=sys.stderr)
         sys.exit(2)
 
-    with open(args.file, "r", encoding="utf-8") as f:
-        txt = f.read()
+    target = Path(args.file).absolute()
+    if args.delivery == "full-project" and target.with_name("00_分集立项.md").exists() and target.name != "04_分镜投喂提示词.md":
+        ap.error("分集 full-project 须指定 04_分镜投喂提示词.md")
+    if args.delivery == "p3":
+        if target.name != "03_导演分镜.md":
+            ap.error("P3 须指定 03_导演分镜.md")
+        issues, warns, passed = audit_series(target.parent, "p3")
+    elif target.name == "04_分镜投喂提示词.md" and (target.with_name("00_分集立项.md").exists()
+            or "锁台账见：00_分集立项.md" in target.read_text(encoding="utf-8-sig")):
+        args.delivery = args.delivery or "agent-bundle"
+        issues, warns, passed = audit_series(target.parent, args.delivery, args.director)
+    else:
+        with open(args.file, "r", encoding="utf-8") as f:
+            txt = f.read()
+        if "[分集接线单](" in txt or str(args.file).endswith(("02_素材接线单.md", "04_分镜投喂提示词.md")):
+            try:
+                from check_locks import feed_config
+                feed_config(args.file, txt)
+                from episode_assets import resolve_episode
+                txt = resolve_episode(args.file, txt)
+            except (ValueError, OSError) as error:
+                print(f"[-] {error}")
+                sys.exit(1)
 
-    # ★审计补丁P1/V9.0.0：CLI 自动识别「投喂单元」与「干净交付主档（agent-bundle）」
-    #   1) 剔除「资产另册：...」声明行后再检测正文中是否真含资产模板段，防止「资产另册：03_资产提示词.md」误触发 full-project；
-    #   2) 若稿件按 C·补 规范只含「资产提示词 + 投喂提示词」而不含内部工作档案（世界锚卡/情绪锚点表/表演主档案），
-    #      自动按 agent-bundle 核销，避免与「内部档案不进交付主档」规则互相打架。
-    _txt_no_sidecar = re.sub(r"(?m)^.*资产另册[：:].*$", "", txt)
-    if args.delivery is None and (txt.count("【画幅风格】") >= 1):
-        _has_asset_sec = bool(re.search(
-            r"资产提示词|角色四格板|八格拼版|场景母版|单场景图|五宫格提示词|九宫格提示词", _txt_no_sidecar))
-        _has_internal_sec = bool(re.search(r"世界锚卡|人物锚卡|情绪锚点表|角色表演主档案", _txt_no_sidecar))
-        if not _has_asset_sec:
-            args.delivery = "feed-only"
-            print("[i] 识别为「投喂单元」（≥1 组七段式、正文无资产模板段）→ 按 feed-only 核销（核 CT5-/CT6-WIR；"
-                  "已写「资产另册」自动豁免 CT2）；要做全项目核销请显式加 --delivery full-project")
-        elif not _has_internal_sec:
-            args.delivery = "agent-bundle"
-            print("[i] 识别为「标准交付主档（资产+投喂，不含内部工作档案）」→ 按 agent-bundle 核销（核 CT2/CT5/CT6-WIR）；"
-                  "要做全项目内部档案核销请显式加 --delivery full-project")
-    issues, warns, passed = audit_markdown(txt, mode=args.mode, director=args.director, delivery=args.delivery,
-                                           base_dir=os.path.dirname(os.path.abspath(args.file)))
-    print(f"=== 📋 全流程交付契约核销报告 ({os.path.basename(args.file)} | mode={args.mode}) ===")
+        # ★审计补丁P1/V9.0.0：CLI 自动识别「投喂单元」与「干净交付主档（agent-bundle）」
+        #   1) 剔除「资产另册：...」声明行后再检测正文中是否真含资产模板段，防止「资产另册：03_资产提示词.md」误触发 full-project；
+        #   2) 若稿件按 C·补 规范只含「资产提示词 + 投喂提示词」而不含内部工作档案（世界锚卡/情绪锚点表/表演主档案），
+        #      自动按 agent-bundle 核销，避免与「内部档案不进交付主档」规则互相打架。
+        _txt_no_sidecar = re.sub(r"(?m)^.*资产另册[：:].*$", "", txt)
+        if args.delivery is None and (txt.count("【画幅风格】") >= 1):
+            _has_asset_sec = bool(re.search(
+                r"资产提示词|角色四格板|八格拼版|场景母版|单场景图|五宫格提示词|九宫格提示词", _txt_no_sidecar))
+            _has_internal_sec = bool(re.search(r"世界锚卡|人物锚卡|情绪锚点表|角色表演主档案", _txt_no_sidecar))
+            if not _has_asset_sec:
+                args.delivery = "feed-only"
+                print("[i] 识别为「投喂单元」（≥1 组七段式、正文无资产模板段）→ 按 feed-only 核销（核 CT5-/CT6-WIR；"
+                      "已写「资产另册」自动豁免 CT2）；要做全项目核销请显式加 --delivery full-project")
+            elif not _has_internal_sec:
+                args.delivery = "agent-bundle"
+                print("[i] 识别为「标准交付主档（资产+投喂，不含内部工作档案）」→ 按 agent-bundle 核销（核 CT2/CT5/CT6-WIR）；"
+                      "要做全项目内部档案核销请显式加 --delivery full-project")
+        issues, warns, passed = audit_markdown(txt, mode=args.mode, director=args.director, delivery=args.delivery,
+                                               base_dir=os.path.dirname(os.path.abspath(args.file)))
+    print(f"=== 📋 全流程交付契约核销报告 ({os.path.basename(args.file)} | scope={args.delivery or args.mode}) ===")
     for p in passed:
         print(f"  [PASS] {p}")
     for w in warns:
-        print(f"  [WARN] {w}")
+        print(f"  [SKIP] {w}" if w.endswith(" 不适用") else f"  [WARN] {w}")
     for i in issues:
         print(f"  [FAIL] {i}")
     if issues:

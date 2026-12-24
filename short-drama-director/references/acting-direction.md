@@ -1,4 +1,6 @@
 # 表演指导层（Acting Direction · 行为与动机 · ★权威）
+
+CT1-P1C 从 `全剧管理/创作档案/角色表演档案.md` 按基础 CHR 编号继承七列表格，依次填编号、剧本及分镜称谓、驱动、英文声线、动作、视线、以“然而”标出的失态条件。复用和造型变体回查基础编号。本集只补具体表演变化。
 > ★ **V9.0.0 表演与微表情唯一主权威入口**：P3 表演调度以本文件为唯一总入口；按需查表词库路由——① **台词镜神态-动作短句** → `sd-storyboard-engine/references/shot-economy-and-acting.md §五·五`；② **解剖级面部微表情 AU 配方** → `facs-emotion-recipes.md` / `facs-au-dictionary.md`。
 
 
