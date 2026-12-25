@@ -64,6 +64,61 @@ class PictureInheritanceTests(unittest.TestCase):
                 audit._visual(c)
 
 
+class EffectTests(unittest.TestCase):
+    def scene(self):
+        from types import SimpleNamespace
+        doc = (ROOT / 'sd-xuanhuan-engine/references/noncombat-vfx.md').read_text(encoding='utf8')
+        rows = [l for l in doc.splitlines() if l.startswith('|异象1')]
+        shot = lambda n, act, snd: f"00:0{n}-00:0{n+1} [镜头{n}] 画面主体：{act}。背景：水面。声音：<{snd}>。"
+        body = "\n".join([shot(1, "风停", "安静"), shot(2, "船头翘离墙面，船尾越过画框", "纸面轻响"),
+                          shot(3, "船头贴上河面，船底压出水纹", "水声渐弱")])
+        frames = [(), ("", "", "", "纸边投下细影", "船尾越过画框"),
+                  ("", "", "船头贴上河面", "水纹外扩", "停稳")]
+        return SimpleNamespace(script="△ 壁画里的船驶入河面", director="【超自然事件】\n" + "\n".join(rows),
+                               segments=[(4, body)], gate=gate, frames=[frames], cards={}, units=[])
+
+    def test_effect_contract(self):
+        for scope in ("p3", "agent-bundle", "full-project"):
+            self.assertIn("CT4-VFX", [x.code for x in audit.contracts(scope)])
+        c = self.scene()
+        self.assertIn("2 个特效镜", audit._effects(c))
+        for old, new in [("段1镜2", "段1镜4"), ("段1镜3", "段1镜2"), ("出现、", ""),
+                         ("作用、结果", "结果、作用"), ("来源=", "描述="), ("纸边投下细影", "纸边发光"),
+                         ("纸面轻响", "无声"), ("船头翘离墙面", "船已到达"), ("入口=船头贴上河面", "无"),
+                         ("船尾越过画框", "船尾未动"), ("驶入", "离开"), ("文字", "图8")]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                c = self.scene()
+                c.director = c.director.replace(old, new)
+                audit._effects(c)
+
+    def test_effect_reference_and_cut(self):
+        c = self.scene()
+        c.director = c.director.replace("文字", "图4")
+        c.cards = {"图4": {"uid":"SCN-012", "fields":["图4", "@scn-012", "纸舟水面", "", "1"]}}
+        c.units = ["【场景资产】参考@scn-012-图4-纸舟水面 锁纸边。"]
+        self.assertTrue(audit._effects(c))
+        c.units = ["【场景资产】参考@scn-012-图5-纸舟水面 锁纸边。"]
+        with self.assertRaises(ValueError):
+            audit._effects(c)
+        c = self.scene()
+        c.frames[0][2] = ("", "", "空景", "水纹外扩", "停稳")
+        with self.assertRaises(ValueError):
+            audit._effects(c)
+
+    def test_effect_optional_and_legacy(self):
+        c = self.scene()
+        c.director = ""
+        c.script = "△ 大雨落下。\n甲：我梦见你凭空消失了。"
+        self.assertIsNone(audit._effects(c))
+        self.assertFalse(c.effect_review)
+        c.script = "△ 画像中的人凭空消失。"
+        self.assertIsNone(audit._effects(c))
+        self.assertTrue(c.effect_review)
+        c.director = "【超自然事件】"
+        with self.assertRaises(ValueError):
+            audit._effects(c)
+
+
 class StageEntryTests(unittest.TestCase):
     def test_stage_entry_from_unrelated_directory(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -104,9 +159,34 @@ class ContractRegistryTests(unittest.TestCase):
     def test_p3_before_and_after_feed(self):
         from types import SimpleNamespace
         line = "00:00-00:02 [镜头1] 中景 ・ 35mm ・ 平视 ・ 固定。画面主体：抬手。背景：门。声音：风。"
-        draft = "|调度1|主动|向前|空手|\n## 段1 起步 · 0–2秒\n机位侧=南 画框映射=左 固定可见锚=门 轴线锁定\n- " + line
+        draft = "|调度1|主动|向前|空手|\n## 段1 起步 · 0–2秒\n机位侧=南侧朝北；画框映射=西左东右；固定可见锚=门 轴线锁定\n空间路线：镜1至1，南侧朝北，西左东右，入口→门，高差+1米。上坡。\n- " + line
         c = SimpleNamespace(director=draft, segments=audit._segments(draft), gate=gate, units=[])
-        self.assertIn("1 镜", audit._blocking(c))
+        c.cfg, c.cards, c.board = {"mode": "M0"}, {}, ""
+        c.frames = [[("中景", "中景，机位在南侧朝北，平视。", "垂手", "抬手", "停住")]]
+        with tempfile.TemporaryDirectory() as folder:
+            c.root = Path(folder).resolve()
+            c.home = c.root / "分集"
+            source = c.root / "全剧管理/场景空间设定档案.md"
+            source.parent.mkdir()
+            doc = ("|文字场1|剧本|入口为原点，高差1米|入口(0,0,0)；门(0,1,1)|\n"
+                   "|分集|段1|1-1|文字场1|南侧朝北|西左东右|入口→门|上坡。|无|无|无|")
+            with self.assertRaisesRegex(ValueError, "文件缺失"):
+                audit._blocking(c)
+            source.write_text(doc, encoding="utf8")
+            self.assertIn("1 镜", audit._blocking(c))
+            c.units = [c.segments[0][1]]
+            self.assertIn("1 镜", audit._blocking(c))
+            c.units = [c.units[0].replace("高差+1", "高差-1")]
+            with self.assertRaisesRegex(ValueError, "P4空间路线"):
+                audit._blocking(c)
+            c.units = []
+            for old, new, error in (("西左东右", "东左西右", "投影"),
+                                    ("入口→门", "门→入口", "坡向"),
+                                    ("入口→门", "入口→窗", "地标"),
+                                    ("1-1", "1-2", "越界")):
+                source.write_text(doc.replace(old, new), encoding="utf8")
+                with self.assertRaisesRegex(ValueError, error):
+                    audit._blocking(c)
         c.units = [line.replace("抬手", "放手")]
         with self.assertRaisesRegex(ValueError, "镜行不一致"):
             audit._blocking(c)
@@ -249,19 +329,20 @@ class EpisodeAssetsTests(unittest.TestCase):
         root = Path(temp.name)
         self.library = root / "素材资产"
         self.library.mkdir()
+        (self.library / "道具").mkdir()
         self.wiring = root / "第02集_测试/02_素材接线单.md"
         self.wiring.parent.mkdir()
         self.index = self.library / "00_全剧资产索引.md"
         self.index.write_text(
-            "|[PRP-001](prp-001_道具.md)|道具|第01集图3|—|道具|第01集图3、第02集图1|\n"
-            "|[PRP-002](prp-002_旧道具.md)|旧道具|第02集图2|PRP-001|道具|第02集图2|\n", encoding="utf8")
-        self.base = self.library / "prp-001_道具.md"
+            "|[PRP-001](道具/prp-001-图3-道具.md)|道具|第01集图3|—|道具|第01集图3、第02集图1|\n"
+            "|[PRP-002](道具/prp-002-图2-旧道具.md)|旧道具|第02集图2|PRP-001|道具|第02集图2|\n", encoding="utf8")
+        self.base = self.library / "道具/prp-001-图3-道具.md"
         self.base.write_text("# PRP-001 · 道具 · 静物\n\n```text\n新建原文\n```", encoding="utf8")
-        self.delta = self.library / "prp-002_旧道具.md"
+        self.delta = self.library / "道具/prp-002-图2-旧道具.md"
         self.delta.write_text("# PRP-002 · 旧道具 · 静物\n\n```text\n【变体母版】PRP-001\n【差异】添一道划痕\n```", encoding="utf8")
         self.sheet = ("|图号|编码|名字|视图|引用段落|只控制什么|不控制什么|状态|备注|全剧编号|处理|母版|\n"
-                      "|图1|@//prp/001|道具|静物|1|外观|动作|沿用已有||[PRP-001](../素材资产/prp-001_道具.md)|复用|第01集图3|\n"
-                      "|图2|@//prp/002|旧道具|静物|1|外观|动作|待生成||[PRP-002](../素材资产/prp-002_旧道具.md)|变体|第01集图3|\n")
+                      "|图1|@prp-001|道具|静物|1|外观|动作|沿用已有||[PRP-001](../素材资产/道具/prp-001-图3-道具.md)|复用|第01集图3|\n"
+                      "|图2|@prp-002|旧道具|静物|1|外观|动作|待生成||[PRP-002](../素材资产/道具/prp-002-图2-旧道具.md)|变体|第01集图3|\n")
 
     def test_split_feed(self):
         self.wiring.write_text(self.sheet, encoding="utf8")
@@ -277,12 +358,12 @@ class EpisodeAssetsTests(unittest.TestCase):
         sheet = self.sheet.replace("图1|", "图8|")
         index = self.library / "00_全剧资产索引.md"
         index.write_text(index.read_text(encoding="utf8").replace("第02集图1", "第02集图8"), encoding="utf8")
-        self.assertIn("图8|@//prp/001", self.resolve(self.wiring, sheet))
-        for bad in ("@//prp/008", "@//prp/01", "@//pos/001"):
+        self.assertIn("图8|@prp-001", self.resolve(self.wiring, sheet))
+        for bad in ("@prp-008", "@prp-01", "@pos-001"):
             with self.assertRaises(ValueError):
-                self.resolve(self.wiring, sheet.replace("@//prp/001", bad))
-        wrong = "prp-008_道具.md"
-        self.base.rename(self.library / wrong)
+                self.resolve(self.wiring, sheet.replace("@prp-001", bad))
+        wrong = "prp-001-图8-道具.md"
+        self.base.rename(self.base.with_name(wrong))
         index.write_text(index.read_text(encoding="utf8").replace(self.base.name, wrong), encoding="utf8")
         with self.assertRaisesRegex(ValueError, "文件名"):
             self.resolve(self.wiring, sheet.replace(self.base.name, wrong))
@@ -397,6 +478,27 @@ assert gate['DLG_BEAT_RE'].search(body)[3] == '二'
                 self.path.write_text('素材形态：M0\n' + self.unit(dialogue=dialogue, tail=tail), encoding='utf-8')
                 _, out = self.cli(gate, [str(self.path), '--tol', '0', '--syntax', 'off'])
                 self.assertEqual('真念不完' in out, overload)
+
+    def test_asset_ref_spacing(self):
+        line = "角色甲参考@chr-017-图2-角色甲 锁定造型。参考@prp-001-图8-器物 用作道具参考。"
+        self.assertEqual(gate.asset_refs(line), [("@chr-017", "图2", "角色甲"), ("@prp-001", "图8", "器物")])
+        unit = line + "【站位声明】角色甲@chr-017-图2-角色甲 （画面左）【时间轴分镜】0-1s{角色甲@chr-017-图2-角色甲 （轻声）：“好。”}"
+        self.assertEqual(len(gate.asset_refs(unit)), 4)
+        self.assertIn("{@角色甲（轻声）", gate.subject_text(unit))
+        for bad in ("", "角色乙", "角色甲参考", "角色甲 "):
+            for prefix in ("【站位声明】", "0-1s{", "画面左"):
+                example = unit + "画面左角色甲@chr-017-图2-角色甲 抬手。"
+                with self.assertRaises(ValueError):
+                    gate.asset_refs(example.replace(prefix + "角色甲@", prefix + bad + "@"))
+        for alias in ("@角色甲", "@chr-017-图2 ", "@chr-017-图2-角色乙 "):
+            with self.assertRaises(ValueError):
+                gate.asset_refs(unit.replace("@chr-017-图2-角色甲 （", alias + "（"))
+        for bad in ("图2 锁定", "图2-角色甲锁定", "图2-角色甲　锁定", "图2-角色甲  锁定"):
+            with self.assertRaises(ValueError):
+                gate.asset_refs(line.replace("图2-角色甲 锁定", bad))
+        for bad in ("图8-器物用作", "图8 用作", "图8-器物　用作"):
+            with self.assertRaises(ValueError):
+                gate.asset_refs(line.replace("图8-器物 用作", bad))
 
     def test_global_ids(self):
         # P14：闸门0 的「七段缺栏 / 接续状态残留」已移交 C 系，本层只留【】配对与镜号连续；

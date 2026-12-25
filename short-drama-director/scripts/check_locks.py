@@ -375,6 +375,9 @@ def check_spoken(cfg, body):
     formal = cfg["folder"] / "01_polished/POLISHED_SCRIPT.md"
     expected = check_script(cfg, formal.read_text(encoding="utf-8-sig"), downstream=True)
     shots = "\n".join(l for l in body.splitlines() if re.search(r"\[镜头\d+\]", l))
+    roles = {token: actor for actor, token in re.findall(r"([\w·]+)参考(@chr-\d+-图\d+-[^\s@]+) ", body)}
+    for token, actor in roles.items():
+        shots = shots.replace(actor + token + " ", "@" + actor)
     actual = re.findall(r"(?:@|[\s<])([\w·]+)（[^）\n]+）：[“](.*?)[”]", shots)
     _require(actual == expected, "与已确认剧本的说话人、台词、顺序或次数不一致")
 

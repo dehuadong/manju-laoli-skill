@@ -703,8 +703,10 @@ check("㉚ 五宫格模板声明「按空间类型选表」+ 三张替代表 + �
       and "禁止硬凑" in _grid)
 check("㉚ 五宫格模板三张空间类型表齐备（室外独立建筑 / 室内半封闭 / 自然场地·街巷）",
       "室外独立建筑" in _grid and "室内 / 半封闭空间" in _grid and "自然场地 / 街巷" in _grid)
-check("㉚ 五宫格模板含标注降级条款（降级 + 编号 + 对照表 + 禁裸格）",
-      "降级" in _grid and "编号" in _grid and "对照表" in _grid and "裸格" in _grid)
+check("㉚ 五宫格模板固定序号和中文，格内与对照栏一致",
+      all("「" + name + "」" in _grid for name in ("1 全景", "2 北", "3 南", "4 东", "5 西"))
+      and "1 全景　2 北　3 南　4 东　5 西" in _grid
+      and "1 全景　2 正面　3 背面　4 左侧　5 右侧" in _grid and "降级" not in _grid)
 check("㉚ 五宫格模板含槽位定位句（1 张图 = 5 个核心视角 = 只占 1 个素材槽）",
       "素材槽" in _grid and "5 个核心视角" in _grid)
 check("㉚ 五宫格模板含模式B 锁定档拆分（允许切换子区域机位 与 仅允许摄影机移动 并存）",
@@ -1834,15 +1836,15 @@ _spa26 = read(os.path.join(BASE, "references", "asset-spatial-ledger.md"))
 _amr26 = read(os.path.join(PKG, "sd-feed-engine", "references", "asset-mapping-and-rules.md"))
 _sst26 = read(os.path.join(PKG, "sd-storyboard-engine", "references", "storyboard-sheet-template.md"))
 check("◇1：六类资产在交付规范中具有独立编码和文件名",
-      all(f"|{kind}-NNN|@//{kind.lower()}/NNN|{kind.lower()}-NNN_名称.md|" in _dlv26
+      all(f"|{kind}-NNN|@{kind.lower()}-NNN|{kind.lower()}-NNN-图F-名称.md|" in _dlv26
           for kind in ("CHR", "SCN", "PRP", "POS", "STB", "BRG")))
 check("◇2：三族锚点同源（asset-spatial-ledger 声明 @CHR/@SCN/@PRP）",
       "@CHR/@SCN/@PRP 属性" in _spa26)
 check("◇3：场景资产栏包含道具，全剧编码与本集图号在投喂和故事板模板一致",
-      "【场景资产】@//scn/NNN" in _mdl_adp and "@//prp/NNN" in _mdl_adp
+      "【场景资产】参考@scn-NNN-图" in _mdl_adp and "参考@prp-NNN-图" in _mdl_adp
       and "道具锚定纪律（" in _mdl_adp and "治「道具无 @ 位」" in _mdl_adp
-      and all("@//prp/NNN 道具名（图M）" in doc for doc in (_sfe_skill, _amr26, _sst26))
-      and all(f"@//{kind}/NNN" in _sst26 for kind in ("stb", "brg")))
+      and all("参考@prp-NNN-图M-道具名" in doc for doc in (_sfe_skill, _amr26, _sst26))
+      and all(f"参考@{kind}-NNN-图" in _sst26 for kind in ("stb", "brg")))
 
 # ------------------------------------------------- [E*27] 特写占比与分镜字段完整性域
 section("[E*27] 特写占比与分镜字段完整性域（2026-10-13 项目体检修复）")

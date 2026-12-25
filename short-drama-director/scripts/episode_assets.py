@@ -47,7 +47,12 @@ def resolve_episode(filename, text, *, cards=None):
         _require(len(fields) == 6, "索引列缺失")
         link, name, origin, parent, category = fields[:5]
         uid, card = _card_path(library, link, library)
-        _require(card.name == f"{uid.lower()}_{name}.md", f"提示词文件名与全剧编号或名称不符 {uid} {card.name}")
+        first = origin.partition("集")[2]
+        _require(card.name == f"{uid.lower()}-{first}-{name}.md",
+                 f"提示词文件名与全剧编号、首用图号或名称不符 {uid} {card.name}")
+        group = {"SCN": "场景", "PRP": "道具"}.get(uid[:3])
+        if group:
+            _require(card.parent == library / group, f"{uid} 必须直接存放于{group}目录")
         _require(uid not in index and origin not in origins and re.fullmatch(r"第\d+集图\d+", origin),
                  f"索引重复或来源无效 {uid} {origin}")
         for ref in fields[5].split("、"):
@@ -63,7 +68,7 @@ def resolve_episode(filename, text, *, cards=None):
     _require(not re.search(r"^#{1,6} +图\d+|^```text", wiring, re.M), "接线单重复出词")
     rows = []
     for line in wiring.splitlines():
-        if not re.match(r"^\|\s*图\d+\s*\|", line) or "@//" not in line:
+        if not re.match(r"^\|\s*图\d+\s*\|", line):
             rows.append(line)
             continue
         fields = [v.strip() for v in line.strip("|").split("|")]
@@ -82,7 +87,7 @@ def resolve_episode(filename, text, *, cards=None):
         for target in re.findall(r"\]\(([^)]+\.md)\)", fields[8]):
             _require((episode / target).resolve() == card, f"提示词链接错绑 {slot} {uid}")
         _require(card == registered and name == title and kind == expected_kind
-                 and code == f"@//{kind.lower()}/{serial}",
+                 and code == f"@{kind.lower()}-{serial}",
                  f"接线与索引不一致 {slot} {uid}")
         source = src.replace("本集", ep[0])
         local = ep[0] + slot

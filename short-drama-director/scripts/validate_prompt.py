@@ -6218,16 +6218,12 @@ def finalize_checks(text, issues, warns, *, delivery=None, contract=False,
             "写完把桥接方式补进段缝说明——机检查的就是这个声明")
 
     # ★P2 新增 C34：稿里引了资产图号，却没有对应的资产提示词段。
-    #   病根：投喂稿会写「@//chr/ 苏念（图7）」+ 完整图号速查 + 素材接线单，
-    #   但图7 该长什么样一个字都没有——引用齐全、被引用的东西不存在。
-    #   ★P4 补充：`@//chr/` 仅是「平台已挂载资产文件夹」时的引用形态；未挂载时
-    #   （资产还是 md 待出图）投喂稿写「@苏念（图 7，声线锁…）」「教室（图 1 / 图 2）」
-    #   纯图号指代。旧正则只认 @// 前缀 → 新形态下 C34 静默失效（2026-10-22 实测）。
+    # 项目稿使用全剧编码及本集图号，平台副本可能仅按图号引用。
     #   判定：是投喂单元 + 未声明"资产另册" + 有资产引用 + 无任何资产模板段 → WARN。
     _asset_elsewhere = bool(re.search(
         r"资产另册|资产提示词见|资产提示词分|出图提示词分|人物立绘提示词|场景提示词\.md", text))
     if _is_feed_unit and not _asset_elsewhere:
-        _has_ref = bool(re.search(r"@//(?:chr|scn|prp|pos|stb|brg)/|@CHR-|@SCN-|@PRP-", text)) or bool(
+        _has_ref = bool(re.search(r"@(?:chr|scn|prp|pos|stb|brg)-|@CHR-|@SCN-|@PRP-", text)) or bool(
             re.search(r"【(?:核心人物|场景资产)】[^\n]*（图\s*\d+", text))
         _has_body = bool(re.search(r"全图共\s*4\s*格|八格拼版|【五宫格内容分配】|【九宫格内容分配】|道具设定图", text))
         _has_body |= bool(re.search(r"【变体母版】|\|\s*复用\s*\|\s*(?:本集|第\d+集)图\d+\s*\|", text))

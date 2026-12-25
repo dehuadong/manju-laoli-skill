@@ -325,7 +325,7 @@ text, letters, words, caption, label, subtitle, watermark, logo, signature, ui e
 | 形态 | 是否带文字 | 用途 | 归属 |
 |---|---|---|---|
 | **角色四格纯图板**（本节） | **图底声纹波形（非文字）＋ ≤8 词英文音色速览标签（唯一文字）；其余零文字** | 锁角色形象（脸 + 体态 + 服装）+ 图底波形锚一致性、短标签读音色 | `character-portrait-templates.md` §七 |
-| 五宫格场景图 | 按 `scene-grid-template.md`（含中文降级条款） | 锁场景空间 | `scene-grid-template.md` |
+| 五宫格场景图 | 按 `scene-grid-template.md`（格内与对照栏均写序号和中文） | 锁场景空间 | `scene-grid-template.md` |
 | **道具设定图** | **按 `prop-template.md`（保留「左上角标注：〔道具名〕」）** | 锁道具外观与结构 | `prop-template.md` §二 · **道具图同为 4 格**（正面 / 45° 侧视 / 顶部俯视 / 关键细节特写），但**允许格内标注**且**含细节特写格**——与角色板「零文字 + 不出特写格」**不是同一套纪律**，只是格数碰巧相同 |
 | 剧情分镜格 | 可带场次标注 | 固定人物的连续叙事推演 | `sd-storyboard-engine/references/plot-deduction-grid.md` |
 | SHOT_TEXT 卡 | 带镜头文字信息 | 分镜交底 | `sd-storyboard-engine/references/storyboard-sheet-template.md` §十一 |

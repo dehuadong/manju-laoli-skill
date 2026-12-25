@@ -48,8 +48,8 @@ def parse_feed(path):
     """抽投喂稿台词：(角色, 语气, 台词原文)"""
     with open(path, encoding='utf-8') as source:
         txt = source.read()
-    from gate_check import parse_lines
-    return [(re.sub(r'^@', '', role), tone, line) for role, tone, line, _ in parse_lines(txt)]
+    from gate_check import parse_lines, subject_text
+    return [(re.sub(r'^@', '', role), tone, line) for role, tone, line, _ in parse_lines(subject_text(txt))]
 
 
 def ngram_cov(a, b, n=4):

@@ -75,6 +75,46 @@ def img_gate_check(nfig, model, override=0):
     return (nfig > lim, lim)
 
 
+_REF = re.compile(r"(@(?:chr|scn|prp|pos|stb|brg)-\d{3,})-(图[1-9]\d*)-([^\s@，。；【】（）]+) (?=\S)")
+
+
+def asset_refs(body):
+    """校验原稿。头部声明来源，站位、镜行和发声拍复用同一完整绑定。"""
+    refs = _REF.findall(body)
+    if "@//" in body or len(refs) != len(re.findall(r"@(?:chr|scn|prp|pos|stb|brg)-", body)):
+        raise ValueError("素材须写 @编码-本集图号-名称，末尾留一个半角空格")
+    head, _, tail = body.partition("【站位声明】")
+    declared = set(re.findall("参考" + _REF.pattern, head))
+    if set(_REF.findall(head)) != declared or any(r not in declared for r in _REF.findall(tail)):
+        raise ValueError("素材须在头部用参考声明，行内沿用相同编码、图号和名称")
+    roles = {code: actor for actor, code in re.findall(r"([\w·]+)参考(@chr-\d+)-", head)}
+    for m in _REF.finditer(head):
+        if m[1].startswith("@chr-") and m[1] not in roles:
+            raise ValueError("核心人物须写 角色名参考@编码-图号-名称")
+    for m in _REF.finditer(tail):
+        if m[1].startswith("@chr-") and not tail[:m.start()].endswith(roles[m[1]]):
+            raise ValueError(f"站位、动作及发声人须写 {roles[m[1]]}{m[0]}")
+    if refs and "@" in _REF.sub("", body):
+        raise ValueError("分集投喂禁止 @人名、@道具名等短引用")
+    return refs
+
+
+def subject_text(body, director=""):
+    """仅供语义比对，原稿仍用于接线、空格和长度检查。"""
+    roles = {code: actor for actor, code in re.findall(r"([\w·]+)参考(@chr-\d+)-", body)}
+    for code, actor in roles.items():
+        body = body.replace(actor + code + "-", code + "-")
+    def subject(m):
+        code, _, name = m.groups()
+        if code.startswith("@prp-") and director:
+            name = next((name[i:] for i in range(len(name)-1) if "@"+name[i:] in director), name)
+        return "@" + roles.get(code, name)
+    body = re.sub(r"(?<!参考)" + _REF.pattern, subject, body)
+    if " ・ " in director:
+        body = re.sub(r"(\[镜头\d+\][^。\n]+)(?=。画面主体)", lambda m: re.sub(r" *・ *", " ・ ", m[1]), body)
+    return body
+
+
 def parse_units(text):
     """切分投喂单元，返回 [(标题, 代码框正文)]，兼容 ## 【投喂单元...】 / ### 段N... / ### 第N段... / 代码框内含【画幅风格】"""
     unit_hdr_re = re.compile(r'^(?:##\s*【投喂单元[^\n]*|###+\s*(?:第\s*\d+\s*段|段\s*\d+)[^\n]*)', re.M)
@@ -338,10 +378,10 @@ def self_test():
     binding = "参考@图2的人物空间站位，其中蓝色人偶对应角色甲。"
     if not check_g7_g8_v76(sample)[0] or check_g7_g8_v76(sample + binding)[0]:
         print("FAIL self-test: G8-MANNEQUIN"); ok = 1
-    bare = "【场景资产】@//prp/013 测试道具（图3）"
+    bare = "【场景资产】参考@prp-013-图3-测试道具 "
     if not check_g7_g8_v76(bare)[0] or check_g7_g8_v76(bare + "用作道具参考，角色甲右手持握。")[0]:
         print("FAIL self-test: G8-ASSET-USE"); ok = 1
-    base = "机位侧=东侧朝西；固定可见锚=墙\n【场景资产】@//scn/021 空间甲（图1）用作过渡场景参考。\n"
+    base = "机位侧=东侧朝西；固定可见锚=墙\n【场景资产】参考@scn-021-图1-空间甲 用作过渡场景参考。\n"
     env = "时间=白昼；光影=西侧柔光；天气=晴；声音=虫鸣"
     left, right = base + "环境落点：" + env, base + "环境起点：" + env
     fig = "；过渡场景图=图1"
@@ -367,16 +407,16 @@ def self_test():
             print("FAIL self-test: G8-ACT"); ok = 1
     mode = "> 故事板投喂：自动关联"
     linked = mode + "\n> 段2动作衔接：图3"
-    grid = "【场景资产】@//stb/101 逐镜板（图1）锁构图，从左至右、逐行向下读@图1，第1至1格依次对应镜1至1。"
-    cut = "@//brg/013 动作板（图3）"
+    grid = "【场景资产】参考@stb-101-图1-逐镜板 锁构图，从左至右、逐行向下读@图1，第1至1格依次对应镜1至1。"
+    cut = "参考@brg-013-图3-动作板 "
     shot = "\n【时间轴分镜】\n0s-2s [镜头1] 转身。"
     a = grid + cut + "仅镜1末取@图3左格。" + shot
     b = grid.replace("01", "02").replace("图1", "图2") + cut + "镜1从@图3中格演到右格。" + shot
     for plan, parts, bad in [(mode, [grid + shot], False), (linked, [a, b], False),
                              (linked, [a, b.replace("中格", "左格")], True),
                              (linked, [a, b.replace("图3", "图4")], True),
-                             (linked, [a.replace("@//brg/", "@//stb/"), b], True),
-                             (linked, [a, b.replace("@//stb/", "@//brg/")], True),
+                             (linked, [a.replace("@brg-", "@stb-"), b], True),
+                             (linked, [a, b.replace("@stb-", "@brg-")], True),
                              (mode, [a, b], True), (mode, [a.replace("逐镜板", "预演板")], True),
                              (linked.replace("自动关联", "仅资料"), [shot, shot], False),
                              (mode.replace("自动关联", "仅资料"), [grid + shot], True),
@@ -441,15 +481,15 @@ def main():
                 for i, ((_, body), (_, unit)) in enumerate(zip(segments, bodies), 1):
                     shots = parse_shots(body)
                     frame_rows(body, shots, i)
-                    if shots != parse_shots(unit):
+                    if shots != parse_shots(subject_text(unit, body)):
                         raise ValueError(f"段{i} 投喂镜行与 P3 不符")
         except (OSError, ValueError) as error:
             sys.exit(str(error))
         finally:
             sys.path.pop(0)
     a.model = a.model or "2.5"
-    catalog = {int(n): code for n, code in re.findall(
-        r"^\s*\|\s*图(\d+)\s*\|\s*(@//(?:chr|scn|prp|pos|stb|brg)/\d{3,})\s*\|", text, re.M)}
+    catalog = {int(n): (code, name.strip()) for n, code, name in re.findall(
+        r"^\s*\|\s*图(\d+)\s*\|\s*(@(?:chr|scn|prp|pos|stb|brg)-\d{3,})\s*\|([^|\n]+)\|", text, re.M)}
     if a.assets is None:
         a.assets = max(catalog, default=9)
     units = parse_units(text)
@@ -565,13 +605,16 @@ def main():
 
         # 闸门6A 编号一致性（图号是否在资产库范围内）
         oob = [f for f in figs if f > a.assets or (catalog and f not in catalog)]
-        refs = re.findall(r"(@//(?:chr|scn|prp|pos|stb|brg)/\d{3,})\s+[^@（\n]+（图(\d+)(?=[，）])", body)
-        if len(refs) != body.count("@//"):
-            fails.append(f"闸门6A 段{ui}：全剧编码或本集图号格式错误")
+        try:
+            refs = asset_refs(body)
+        except ValueError as error:
+            fails.append(f"闸门6A 段{ui}：{error}")
+            refs = []
         if catalog:
-            for code, num in refs:
-                if catalog.get(int(num)) != code:
-                    fails.append(f"闸门6A 段{ui}：{code} 与本集图{num}不匹配")
+            for code, slot, name in refs:
+                entry = catalog.get(int(slot[1:]))
+                if not entry or entry[0] != code or name != entry[1]:
+                    fails.append(f"闸门6A 段{ui}：{code} 与本集{slot}或名称不匹配")
             if re.search(r"第\d+集图\d+|【变体母版】|【差异】", body):
                 fails.append(f"闸门6A 段{ui}：母版来源及变体制作说明须放在视频正文外")
         if oob:
@@ -659,32 +702,32 @@ def check_storyboards(text, bodies):
         if n > 1 and n not in links:
             fails.append(f"{tag}缺动作衔接判定")
         if modes == ["仅资料"]:
-            if "@//stb/" in body or "@//brg/" in body:
+            if "@stb-" in body or "@brg-" in body:
                 fails.append(f"{tag}仅资料模式禁止挂载故事板")
             continue
         shots = parse_shots(body.split("【时间轴分镜】")[-1])
         last = len(shots)
         assets = "".join(re.findall(r"【场景资产】([^\n【]*)", body))
-        refs = re.findall(r"@//(stb|brg)/\d{3,}\s+([^@（\n]+)（(图\d+)）(.*?)(?=@//|$)", assets)
-        if len(refs) != body.count("@//stb/") + body.count("@//brg/"):
+        refs = re.findall(r"参考@(stb|brg)-\d{3,}-(图\d+)-([^\s@]+) (.*?)(?=参考@(?:stb|brg|pos|scn|prp)-|$)", assets)
+        if len(refs) != body.count("@stb-") + body.count("@brg-"):
             fails.append(f"{tag}故事板须在场景资产中逐图注明用途")
         expected = {fig for fig in (links.get(n), links.get(n+1)) if fig}
         grids = 0
-        for kind, name, fig, use in refs:
-            if kind != ("brg" if fig in expected else "stb") or not re.search(rf"@{fig}(?!\d)", use) or re.search(r"预演|技术标注|TECHNICAL_ANNOTATED|SHOT_TEXT", name):
+        for kind, fig, name, use in refs:
+            if kind != ("brg" if fig in expected else "stb") or not re.search(rf"@?{fig}(?!\d)", use) or re.search(r"预演|技术标注|TECHNICAL_ANNOTATED|SHOT_TEXT", name):
                 fails.append(f"{tag}{fig}引用、用途或类型错误")
             if fig in expected:
                 expected.remove(fig)
                 if fig == links.get(n):
-                    valid = re.search(r"镜1(?!\d).*?@"+fig+r"中格.*?右格", use)
+                    valid = re.search(r"镜1(?!\d).*?@?"+fig+r"中格.*?右格", use)
                 else:
-                    valid = re.search(rf"镜{last}末.*?@{fig}左格", use)
+                    valid = re.search(rf"镜{last}末.*?@?{fig}左格", use)
                 if not valid:
                     fails.append(f"{tag}{fig}衔接格或生效镜错误")
             else:
                 grids += 1
                 if (fig in used or not last or "构图" not in use
-                        or not re.search(rf"从左至右.*?逐行向下.*?@{fig}，第1至{last}格依次对应镜1至{last}(?!\d)", use)):
+                        or not re.search(rf"从左至右.*?逐行向下.*?@?{fig}，第1至{last}格依次对应镜1至{last}(?!\d)", use)):
                     fails.append(f"{tag}{fig}逐镜板重复或格镜映射错误")
                 used.add(fig)
         if grids != 1 or expected:
@@ -719,7 +762,7 @@ def check_performance(text, bodies):
         start = {a: v for (i, e, a), v in records.items() if i == n+1 and e == "起点"}
         if not end or not start:
             fails.append(f"{tag} 缺表演落点或起点")
-        for line in re.findall(r"【站位声明】([^\n]+)", body):
+        for line in re.findall(r"【站位声明】([^\n]+)", subject_text(body)):
             for actor, pose in re.findall(r"@([^\s（@]+)（画面([^）]*)）", line):
                 if actor not in start:
                     fails.append(f"{tag} 首帧角色{actor}缺起点")
@@ -779,7 +822,7 @@ def check_g7_g8_v76(text, units=None):
                             fails.append(f"{tag} {label}缺{key}")
                     fig = state.get("过渡场景图")
                     if fig is not None and (not re.fullmatch(r"图\d+", fig) or not re.search(
-                            rf"【场景资产】[^\n【]*@//scn/\d+\s+[^@\n【]*（{re.escape(fig)}）[^@。；\n]*过渡", body)):
+                            rf"【场景资产】[^\n【]*参考@scn-\d+-{re.escape(fig)}-[^\s@]+ [^@。；\n]*过渡", body)):
                         fails.append(f"{tag} {label}缺对应过渡场景图引用或用途")
                     states.append(state)
                 jump = re.search(r"^环境转场[:：]原因=([^；;\n]+)[；;]声音=([^\n]+)", right, re.M)
@@ -798,14 +841,12 @@ def check_g7_g8_v76(text, units=None):
         body = item[1] if isinstance(item, tuple) else str(item)
         for scene in re.findall(r"【场景资产】([^【\n]*)", body):
             # 逐项检查带编码的裸引用，保留已有括号内用途和前置用途写法。
-            for ref in re.finditer(r"@//(?:scn|pos|prp)/\d+\s+[^@。；（）\n]+（图\d+）(?=\s*(?:@//|[。；;]|$))", scene):
-                prefix = re.split(r"[。；;）]", scene[:ref.start()])[-1].strip()
-                if not prefix or re.fullmatch(r"镜\d+起切至", prefix):
-                    fails.append(f"G8-ASSET-USE 段{idx}：{ref.group()} 缺少本段具体用途")
-            refs = re.findall(r"(?:镜\d+起用图|站位参考图[：:]\s*@图|参考\s*@图(?=\d+\s*的人物空间站位))(\d+)", scene)
+            for ref in re.finditer(r"参考@(?:scn|pos|prp)-\d+-图\d+-[^\s@，。；]+ *(?=参考@|[。；;]|$)", scene):
+                fails.append(f"G8-ASSET-USE 段{idx}：{ref.group()} 缺少本段具体用途")
+            refs = re.findall(r"(?:镜\d+起用图|站位参考图[：:]\s*@图|参考\s*@?图(?=\d+\s*的人物空间站位))(\d+)", scene)
             needed = set(refs)
-            needed.update(set(re.findall(r"（图(\d+)[，）]", scene)) & models.keys())
-            bindings = dict(re.findall(r"参考\s*@图(\d+)\s*的人物空间站位[，,]\s*其中([^。；;\n]+)", scene))
+            needed.update(set(re.findall(r"@pos-\d+-图(\d+)-", scene)) & models.keys())
+            bindings = dict(re.findall(r"参考\s*@?图(\d+)\s*的人物空间站位[，,]\s*其中([^。；;\n]+)", scene))
             for num in sorted(needed | bindings.keys()):
                 pairs = re.findall(r"([^，、,。\s]+?)色人偶对应@?([^，、,。\s]+)", bindings.get(num, ""))
                 roles = re.findall(r"(?:^|。)([^。，]+?)位于", models.get(num, ""))

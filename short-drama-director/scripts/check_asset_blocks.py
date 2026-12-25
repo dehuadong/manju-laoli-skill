@@ -98,15 +98,15 @@ def check_asset_routes(text, blocks):
     errors, rows, variants, reused = [], {}, set(), set()
     codes = set()
     if not re.search(r"\|\s*处理\s*\|\s*母版\s*\|", text):
-        if "【变体母版】" in text or re.search(r"^\|图\d+\|@//.*\|🔄沿用已有\|", text, re.M):
+        if "【变体母版】" in text or re.search(r"^\|图\d+\|@.*\|🔄沿用已有\|", text, re.M):
             errors.append("A10 复用或变体缺清单处理、母版列")
         return errors, set(), variants, reused
     for line in text.splitlines():
         fields = [v.strip() for v in line.strip().strip("|").split("|")]
-        if not re.fullmatch(r"图\d+", fields[0]) or not any("@//" in v for v in fields):
+        if not re.fullmatch(r"图\d+", fields[0]) or len(fields) < 2 or not fields[1].startswith("@"):
             continue
         n = int(fields[0][1:])
-        code = re.fullmatch(r"@//(chr|scn|prp|pos|stb|brg)/(\d{3,})", fields[1])
+        code = re.fullmatch(r"@(chr|scn|prp|pos|stb|brg)-(\d{3,})", fields[1])
         if not code or fields[1] in codes or n in rows or len(fields) < 6:
             errors.append(f"A10 图{n} 清单编号重复或编码错误")
             continue
@@ -227,8 +227,15 @@ def check_block(number, title, body, kind):
             errors.append(f"A3 {tag} 五宫格未显式声明「全图共 5 格」")
         if "仅允许摄影机移动" not in body and "允许按子区域切换机位" not in body and "关" not in body:
             errors.append(f"A3 {tag} 五宫格缺【参考场景锁定模式】正文（关 / 仅允许摄影机移动 / 允许按子区域切换机位）")
-        if not re.search(r"1\s*[~～-]\s*5", body) or "对照表" not in body:
-            errors.append(f"A3 {tag} 五宫格缺标注降级条款（格内编号 1~5 + 图外对照表）")
+        labels = re.findall(r"【画面标注要求】[：:]?([^\n【]*)", body)
+        rule = labels[0] if len(labels) == 1 else ""
+        cells, _, legend = rule.partition("对照栏")
+        pairs = re.compile(r"(\d+)\s*([\u4e00-\u9fff]+)")
+        grid = pairs.findall(cells)
+        if (not grid or grid[0] != ("1", "全景") or [n for n, _ in grid] != list("12345")
+                or len({name for _, name in grid}) != 5 or pairs.findall(legend) != grid
+                or re.search(r"降级|异常|改为|仅留|仅用|失败|乱码|1\s*[~～-]\s*5", rule)):
+            errors.append(f"A3 {tag} 五宫格须从「1 全景」起逐格写序号和中文，底部对照栏同序同名，不写备选标注")
         if not re.search(r"同室|同一间|同一物理|EXACT SAME|交叉可定位|跨格地标互证|物理常量", body, re.I):
             errors.append(f"A3 {tag} 五宫格缺「五格同室物理常量硬锁 / 跨格地标互证」（易导致右侧 4 格与左侧主图结构、地砖或光影不一致）")
         # 拦截在正向描写中写“去天花板/切面鸟瞰”（负向约束里的“严禁去天花板/禁止切面”豁免）
@@ -346,7 +353,7 @@ def self_test():
 
     _e_g5_bad, _ = check_block(
         5, "图5 · 议事大殿五宫格",
-        "16:9 全图共 5 格 【场景定位】室内 【五宫格内容分配】模式A 【参考场景锁定模式】关 格1 去天花板遮挡 1~5 对照表",
+        "16:9 全图共 5 格 【场景定位】室内 【五宫格内容分配】模式A 【参考场景锁定模式】关 格1 去天花板遮挡 【画面标注要求】格内仅用数字，底部对照栏仅列数字",
         "五宫格",
     )
     if not any("同室" in e for e in _e_g5_bad) or not any("去天花板" in e for e in _e_g5_bad):
@@ -354,15 +361,18 @@ def self_test():
         ok = False
     _e_g5_ok, _ = check_block(
         6, "图6 · 议事大殿五宫格",
-        "16:9 全图共 5 格 【场景定位】室内 【五格同室物理常量硬锁】EXACT SAME 同一间物理房间 【五宫格内容分配】模式A 【参考场景锁定模式】关 1~5 对照表 【负向约束】严禁去天花板",
+        "16:9 全图共 5 格 【场景定位】室内 【五格同室物理常量硬锁】EXACT SAME 同一间物理房间 【五宫格内容分配】模式A 【参考场景锁定模式】关 【画面标注要求】左侧主图左上角标「1 全景」，右列四格左上角从上到下依次标「2 北」「3 南」「4 东」「5 西」。五格下方独立对照栏从左到右逐字写「1 全景　2 北　3 南　4 东　5 西」。序号和中文同时清晰可读，字号一致，不遮挡地标。【负向约束】严禁去天花板",
         "五宫格",
     )
+    if not any("序号和中文" in e for e in _e_g5_bad):
+        print("FAIL self-test: 五宫格数字降级应报错")
+        ok = False
     if _e_g5_ok:
         print("FAIL self-test: 合规五宫格不应误报", _e_g5_ok)
         ok = False
 
     header = "|图号|编码|名称|视图|状态|处理|母版|\n"
-    row = "|图1|@//prp/017|器物|静物|🔄沿用已有|复用|第01集图3|\n"
+    row = "|图1|@prp-017|器物|静物|🔄沿用已有|复用|第01集图3|\n"
     variant = row.replace("🔄沿用已有|复用", "⏳待生成|变体")
     block = "### 图1 · 器物\n【变体母版】第01集图3\n【差异】盖子打开。\n"
     for sample, bad in [(row, False), (row + block, True), (variant + block, False),

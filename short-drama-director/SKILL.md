@@ -4,7 +4,11 @@ version: "9.0.0"
 description: "【漫剧老李AIGC 全流程Skill · V9.0.0 正式版】抖音/红果爆款短剧与漫剧的工业化编剧＋视听导演系统（1 总控 + 10 子技能 · 四层纵深）。走通 剧本开发 → 分镜 → 资产提示词 → 打戏 → 投喂稿 → 出稿质检 全链路，产出可直接投喂 Seedance 2.6 / 2.5 / 2.0 的视频提示词组（模型版本强制锁定）。⚠️ 动手前四组 10 项必选前置锁（发行市场与合规轨 / 素材来源 / 模型版本 / 画幅 / 角色板式 / 场景方案 / 故事板方案（多选） / 画风锁 / 时长策略 / 台词权限；多段任务另加 1 项 D 段缝衔接 = 共 11 项；交付形态已取消前置锁）：任何一道未指定时，必须停下询问用户并把选项摆出来让他勾，禁止默认跳过、禁止替用户推断——这是硬门，不是建议；另含动作强度三档定档。触发场景：写短剧剧本、小说改编、分集大纲、分镜脚本、五宫格场景图与人物立绘提示词、打戏分镜、方言配音标注、投喂稿生成与出稿自检。用户直接说需求即可，总控自动路由到子技能，无需了解分工（但锁必须问）。"
 ---
 
+**超自然事件调度**。审读正式剧本时逐场判断异常力量是否改变人物、物件、感知或空间。触发后由导演决策、资产、分镜、投喂和质检共同执行 CT4-VFX。文戏保留原节奏与影调，实际交手才走打戏分流。 权威规则与登记格式在 `sd-xuanhuan-engine/references/noncombat-vfx.md`。
+
 # 漫剧老李 AIGC 全流程 Skill · V9.0.0 正式版（四层纵深架构 · 全平台与多模型工业级导演系统 · Short-Drama Director Suite）
+
+**分集空间继承**。先读 `short-drama-director/references/blocking-direction.md` 的场景空间设定档案。P2 建立全剧坐标和路线，P3 按镜段投影，白模取实际生效时刻，故事板与 P4 继承同一空间路线。CT4-BLK 联合检查，几何与表演仍须人工复核。
 
 > ⛔ **【开工最高硬门禁 · 第一轮回复强制弹窗 · 严禁跳过】**
 > 收到用户的剧本/创意/需求后，只要用户消息中**未明确给齐**以下 11 项中的任何一项，**本轮回复只能输出下方「开工确认卡」并立即停下等待用户勾选！严禁私自默认、严禁先写资产/分镜/提示词再补问！**
@@ -399,7 +403,7 @@ skills/short-drama-director/          # L0 总控
 | **L2** | `sd-asset-engine` | 资产：三清单 + 九宫格/立绘/道具 + 场景连续性 + 道具单实例锁 + 人群调度 |
 | **L2** | `sd-storyboard-engine` | 文戏分镜：机位 + 段内衔接 5 维 + 运镜 5 模式 + 故事板图 + SHOT_TEXT 卡 + 剧情分镜格 |
 | **L2** | `sd-combat-engine` | 通用打戏（R2）：八类自然句 + 铁律 + 招式库 + 摄影机行为锁 + 战场群战速查 |
-| **L2** | `sd-xuanhuan-engine` | 玄幻仙侠打戏（R3）：黄金颗粒度 + 双向力量互换 + 尺度四件套（独立仓库） |
+| **L2** | `sd-xuanhuan-engine` | 文戏超自然事件调度及玄幻仙侠打戏（R3）：黄金颗粒度 + 双向力量互换 + 尺度四件套（独立仓库） |
 | **L2** | `sd-real-engine` | 真人写实打斗（R1）：11 环动力链 + 真实格斗招式库 + 多人战斗调度（独立仓库） |
 | **L3** | `sd-feed-engine` | 投喂适配：A/B/C 模式 + 投喂层闸门（独有七类）+ 素材映射/人物锚定 + 多段衔接 + 工程语言清洗 |
 | **L3** | `sd-qc-engine` | 质检：连续性台账 + 剪辑转场分段门 + 声音设计 + 后期音乐 + 机检手册 |
@@ -685,6 +689,7 @@ L3 · 交付层   sd-feed-engine（投喂 A/B/C 模式 + 投喂层闸门）· sd
 | **子技能 · P3 R2 按需** | 具名招式库 / 法术体系 / 终极法阵库 / 角色场景预设 / 27 标杆案例句法语料 / 双引擎适配 / 战场速查卡 | `sd-combat-engine/references/moves-library.md` / `sd-combat-engine/references/spell-system.md` / `sd-combat-engine/references/ultimate-array-library.md` / `sd-combat-engine/references/presets-library.md` / `sd-combat-engine/references/syntax-corpus.md` / `sd-combat-engine/references/seedance-dual-engine.md` / `sd-combat-engine/references/combat-cheatsheet.md` |
 | **子技能 · P4 投喂扩展** | 工程语言清洗 / 多段连续性策略 | `sd-feed-engine/references/engineering-language-cleanup.md` / `sd-feed-engine/references/segment-continuity-strategy.md` |
 | **子技能 · P5 质检扩展** | 剪辑转场与分段门 / 声音设计模板 / 后期音乐与 BGM Cue Sheet / 规则分类与放行裁决 / 阶段验收总表 | `sd-qc-engine/references/editing-transition-gate.md` / `sd-qc-engine/references/sound-design-template.md` / `sd-qc-engine/references/post-music-sound-design.md` / `sd-qc-engine/references/rule-taxonomy-and-verdict.md` / `sd-qc-engine/references/stage-acceptance-table.md` |
+| **子技能 · 文戏超自然事件** | P1 审读异常因果、P2 定形、P3 逐镜设计、P4 继承、P5 验收。普通文戏跳过，实际交手另读 R3。 | `sd-xuanhuan-engine/references/noncombat-vfx.md` |
 | **子技能 · P3 其余** | R1 其余 / R3 其余 / R2 其余 | `sd-real-engine/references/r1-combat-core.md` / `sd-real-engine/references/kinetic-chain-11.md` / `sd-real-engine/references/defense-evasion-rules.md` / `sd-real-engine/references/impact-physics.md` / `sd-real-engine/references/camera-action-specs.md` / `sd-real-engine/references/render-adapters.md`；`sd-xuanhuan-engine/references/core-combat-laws.md` / `sd-xuanhuan-engine/references/camera-specs-15modes.md` / `sd-xuanhuan-engine/references/xuanhuan-elements-vfx.md` / `sd-xuanhuan-engine/references/grand-scale-domains.md`；`sd-combat-engine/references/combat-iron-laws.md` / `sd-combat-engine/references/combat-construction.md` / `sd-combat-engine/references/eight-sentence-masters.md` / `sd-combat-engine/references/vfx-rendering-mandate.md` / `sd-combat-engine/references/impact-frame-and-banlist.md` / `sd-combat-engine/references/combat-rhythm-and-load-guardrails.md` |
 ### 子技能路由表
 

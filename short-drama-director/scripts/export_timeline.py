@@ -554,7 +554,7 @@ def parse_md(md_text: str) -> dict:
     #   只要稿内写了「资产另册：…」声明，缺 P2.5 就是**合法形态**，不是漏写，不该报。
     #   否则纯投喂稿永远带一条假 WARN。
     _asset_by_book = bool(re.search(r"资产另册\s*[:：]", md_text))
-    modes = re.findall(r"^\|图\d+\|@//.*\|(复用|新建|变体)\|[^|]+\|$", md_text, re.M)
+    modes = re.findall(r"^\|图\d+\|@(?:chr|scn|prp|pos|stb|brg)-\d{3,}\|.*\|(复用|新建|变体)\|[^|]+\|$", md_text, re.M)
     if not data["asset_prompts"] and not _asset_by_book and set(modes) != {"复用"}:
         data["warnings"].append({"seg": 0,
             "msg": "缺少资产提示词，请检查分集接线单或资产另册（K-lite-4）"})
