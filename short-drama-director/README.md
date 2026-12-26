@@ -1,7 +1,7 @@
 # 漫剧老李 AIGC 创作全流程 Skill · V9.0.0 正式版（Short-Drama Director Suite）
 
 ![规则库](https://img.shields.io/badge/规则库-55%20份-blue)
-![文件](https://img.shields.io/badge/文件-172-blue)
+![文件](https://img.shields.io/badge/文件-173-blue)
 ![机检](https://img.shields.io/badge/机检-C1~C41-blue)
 
 从 [总控](SKILL.md) 进入。参考图方案见 [素材与接线单](references/asset-delivery-modes.md)。

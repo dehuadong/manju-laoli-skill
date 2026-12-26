@@ -697,5 +697,50 @@ assert gate['DLG_BEAT_RE'].search(body)[3] == '二'
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 
+class SceneDirectionTest(unittest.TestCase):
+    def script(self):
+        def clock(s):
+            return f"{s//60:02d}:{s%60:02d}"
+        lines = ["## SC001 室内", "戏剧任务：找回手稿", "调度：从门到窗", "节拍：听声停步"]
+        for i in range(1,10):
+            key = f"SH{i:03d}"
+            lines.extend([f"- {clock((i-1)*5)}-{clock(i*5)} [{key}] 近景 ・ 50mm ・ 平视 ・ 固定。画面主体：手指触纸再抬眼。背景：窗。声音：脚步。",
+                          f"|{key}|靠窗|指尖触纸|抬眼|"])
+        return "\n".join(lines+["默片审片：SH001「触纸」→SH009「抬眼」 回应", "声画审片：SH001「脚步」→SH009「抬眼」 听声"])
+
+    def test_repack(self):
+        from compile_feed import read_scenes, plan_units, local_units
+        shots = read_scenes(self.script())
+        for limit,count in [(15,3),(30,2),(45,1)]:
+            groups = plan_units(shots,limit)
+            self.assertEqual(len(groups),count)
+            self.assertEqual([x for g in groups for x in g],read_scenes(self.script()))
+            self.assertTrue(all(0<t<=limit for t,_ in local_units(groups)))
+            self.assertEqual(sum(t for t,_ in local_units(groups)),45)
+        with self.assertRaises(ValueError):
+            plan_units(shots,4)
+
+    def test_scene_boundary(self):
+        from compile_feed import read_scenes, local_units, plan_units
+        second = ("## SC002 室外\n入场：连续 SH009「抬眼」→SH010「窗外」 视线接窗外\n"
+                  "戏剧任务：寻人\n调度：看向门口\n节拍：停下脚步\n"
+                  "- 00:45-00:47 [SH010] 全景 ・ 32mm ・ 平视 ・ 固定。画面主体：门外无人。背景：院墙。声音：脚步。\n"
+                  "|SH010|窗外|门外无人|空院|\n默片审片：SH010「门外」→SH010「无人」 落空\n"
+                  "声画审片：SH010「脚步」→SH010「无人」 反差")
+        body = self.script()+"\n"+second
+        shots = read_scenes(body)
+        self.assertIn("[镜头10]",local_units(plan_units(shots,60))[0][1])
+        with self.assertRaises(ValueError):
+            read_scenes(body.replace("「窗外」","「远山」"))
+        with self.assertRaises(ValueError):
+            read_scenes(body.replace("「门外」","「脚步」"))
+
+    def test_invalid_evidence_and_clock(self):
+        from compile_feed import read_scenes
+        for old,new in [("「脚步」","「雷响」"),("00:05-","00:06-"),("[SH002]","[SH001]"),("调度：","投喂单元")]:
+            with self.assertRaises(ValueError):
+                read_scenes(self.script().replace(old,new))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

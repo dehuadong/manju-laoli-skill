@@ -112,6 +112,8 @@ def _p0(c):
 
 
 def _emotion(c):
+    if getattr(c, "shots", None):
+        return f"{len(set(s['sc'] for s in c.shots))} 场，逐场核对戏剧任务、节拍和调度"
     rows = _table(c.director, r"节拍\s*\d+", 6)
     _require([r[0] for r in rows] == [f"节拍{i}" for i in range(1, len(c.segments)+1)]
              and all(re.fullmatch(r"E(?:0[1-9]|1[0-5])", r[3]) for r in rows),
@@ -282,7 +284,7 @@ def _visual(c):
     """逐格人工签验，文本交付可待图。签验与图文件及整板预期绑定。"""
     import hashlib
     boards = {}
-    for n, frames in enumerate(c.frames, 1):
+    for n, frames in enumerate(getattr(c,"pages",c.frames), 1):
         if "+黑白预演" in c.board:
             boards[f"预演段{n}"] = frame_cells(frames, preview=True)
     for slot, card in c.cards.items():
@@ -450,6 +452,12 @@ def _camera(c):
     check_visible_copy(board, "视频参考故事板")
     for unit in c.units:
         check_visible_copy(unit, "P4")
+    if preview and hasattr(c,"pages"):
+        for i, page in enumerate(c.pages,1):
+            part = re.search(rf"^## 段{i}\s.*?(?=^## 段|\Z)",preview,re.M | re.S)
+            _require(part, f"预演页{i}缺失")
+            _check_layout(part[0],c.cfg["aspect"],len(page),f"预演页{i}")
+        preview = ""
     number = 0
     matched = {}
     for n, frames in enumerate(c.frames, 1):
@@ -462,7 +470,7 @@ def _camera(c):
             uid, shot, scene, aspect, raw, optics, refs, projected, subject, detail = rows[number]
             number += 1
             tag = f"段{n}镜{i}"
-            _require(uid == f"CAM-{number:03d}" and shot == tag and aspect == c.cfg["aspect"],
+            _require(uid == f"CAM-{number:03d}" and shot == (c.shots[number-1]["key"] if getattr(c,"shots",None) else tag) and aspect == c.cfg["aspect"],
                      tag + " 机位编号、镜号或画幅错误")
             route = [r for r in routes if r[1] == f"段{n}" and int(r[2].split("-")[0]) <= i <= int(r[2].split("-")[1])]
             _require(len(route) == 1 and route[0][3] == scene, tag + " 机位场地错误")
@@ -597,8 +605,10 @@ def _feed_shots(c, body):
 
 
 def _blocking(c):
+    if getattr(c,"shots",None) and not c.units:
+        return f"{len(c.shots)} 镜，全集时钟与三态表已核对"
     rows = _table(c.director, r"调度\d+", 4)
-    _require([r[0] for r in rows] == [f"调度{i}" for i in range(1, len(c.segments)+1)],
+    _require(getattr(c,"shots",None) or [r[0] for r in rows] == [f"调度{i}" for i in range(1, len(c.segments)+1)],
              "缺逐段主动权、空间位移与道具交接")
     count = 0
     for n, (duration, body) in enumerate(c.segments, 1):
@@ -623,12 +633,12 @@ def _blocking(c):
         if c.units:
             _require(_feed_shots(c, body) == c.gate.parse_shots(c.gate.subject_text(c.units[n-1], body)), f"段{n} 导演镜行与投喂镜行不一致")
         count += len(shots)
-    return f"{len(rows)} 段 {count} 镜，时钟、机位、调度和道具记录，空间档案 {_space_archive(c)} 条路线"
+    return f"{len(c.segments)} 单元 {count} 镜，时钟、机位、调度和道具记录，空间档案 {_space_archive(c)} 条路线"
 
 
 def _effects(c):
     """核对导演登记的可见证据。原文语义、镜头受力和成图仍需人工判断。"""
-    if not c.segments:
+    if not c.segments and not getattr(c,"shots",None):
         return None
     script = c.script
     if not script and (c.home / "01_polished/POLISHED_SCRIPT.md").is_file():
@@ -649,6 +659,8 @@ def _effects(c):
              "特效事件重复或镜头归属不明")
     shots = {(n, i): line for n, (_, body) in enumerate(c.segments, 1)
              for i, _, _, line in c.gate.parse_shots(body)}
+    if getattr(c,"shots",None) and c.scope=="p3":
+        shots = {(1,i):s["line"] for i,s in enumerate(c.shots,1)}
     phases = "征兆 出现 发展 作用 结果 收束".split()
     for key, cue, kind, look, ref in events:
         _require(any(cue in line for line in script.splitlines()) and len(cue) >= 2, key + " 缺正式剧本原句依据")
@@ -662,14 +674,22 @@ def _effects(c):
         segments = set()
         for idx, (tag, loc, phase, action, still, sound, cut) in enumerate(rows, 1):
             m = re.fullmatch(r"段([1-9]\d*)镜([1-9]\d*)", loc)
-            _require(m and tag == f"{key}.{idx}", tag + " 镜头登记序号或位置错误")
-            n, i = pos = tuple(map(int, m.groups()))
+            if getattr(c, "shots", None):
+                by_id = {s["key"]:(j,k) for j,group in enumerate(c.groups,1) for k,s in enumerate(group,1)}
+                _require(loc in by_id and tag == f"{key}.{idx}", tag+" 缺全局镜号")
+                n, i = pos = by_id[loc]
+            else:
+                _require(m and tag == f"{key}.{idx}", tag + " 镜头登记序号或位置错误")
+                n, i = pos = tuple(map(int, m.groups()))
             _require(pos in shots and pos > last, tag + " 镜头缺失、重复或逆序")
             last = pos
             segments.add(n)
             seen.extend(phase.split("、"))
             line = shots[pos]
-            _, _, start, cell, end = c.frames[n-1][i-1]
+            if getattr(c,"shots",None) and c.scope=="p3":
+                start,cell,end = c.shots[i-1]["states"]
+            else:
+                _, _, start, cell, end = c.frames[n-1][i-1]
             picture, _, audio = line.partition("声音：")
             for label, phrase, source in (("动作", action, picture.partition("画面主体：")[2].split("背景：")[0]),
                                           ("关键帧", still, cell), ("声音", sound, audio)):
@@ -687,7 +707,7 @@ def _effects(c):
         _require(list(dict.fromkeys(seen)) == phases and
                  seen == sorted(seen, key=phases.index), key + " 特效阶段漏项或倒序")
         _require(cuts == (["出口", "入口"] if kind == "跨空间" else []), key + " 缺跨空间出入镜")
-        if ref != "文字":
+        if ref != "文字" and not (getattr(c,"shots",None) and c.scope=="p3"):
             card = c.cards.get(ref)
             _require(card and card["uid"].startswith("SCN-"), key + " 特效场景图未接线")
             for n in segments:
@@ -705,7 +725,7 @@ def _boards(c):
     for n, (_, body) in enumerate(c.segments, 1):
         total = len(c.gate.parse_shots(body))
         match = re.search(r"^(图\d+) · (.*格\d+对镜\d+.*)$", body, re.M)
-        _require(match and match[0] in board, f"段{n} 导演稿与参考板缺相同格镜映射")
+        _require(match and (match[0] in board or (getattr(c,"shots",None) and any(x.startswith(match[1]+" · ") and x.endswith(match[2]) for x in board.splitlines()))), f"段{n} 导演稿与参考板缺相同格镜映射")
         slot = match[1]
         mapping = re.findall(r"格(\d+)对镜(\d+)", match[2])
         _require(mapping == [(str(i), str(i)) for i in range(1, total+1)], f"段{n} 格镜错位")
@@ -759,7 +779,7 @@ def _previs(c):
     _require("[预演故事板](故事板/预演故事板.md)" in c.feed, "P4 缺预演附件链接")
     _require("本段要验" in _source(c.home, "故事板/预演故事板.md"), "预演缺验收要点")
     if c.segments:
-        check_preview_frames(_source(c.home, "故事板/预演故事板.md"), c.frames)
+        check_preview_frames(_source(c.home, "故事板/预演故事板.md"), getattr(c,"pages",c.frames))
     return "黑白预演已关联，逐段检查由 P45 执行"
 
 
@@ -815,9 +835,16 @@ def _continuity(c):
 
 
 
+def _narrative(c):
+    if not getattr(c,"shots",None):
+        return None
+    return f"{len(c.shots)} 镜，{c.shots[-1]['end']:g} 秒，场间起落、默片与声画引文匹配。叙事效果须导演审读，回签后进入 P4"
+
+
 CONTRACT_ITEMS_FULL = [
+    Contract("CT4-NAR", "分场导演审片", "sd-storyboard-engine/references/scene-direction.md", "核对全局镜序、三态、场间证据和双遍审片", DRAW, _narrative),
     Contract("CT1-P0A", "立项凭证", "short-drama-director/SKILL.md", "全剧配置、时长策略、台词权限、本集覆盖及已核对版本", ALL, _p0),
-    Contract("CT1-P0B", "导演决策", "sd-decision-engine/references/emotion-anchor-table.md", "逐段情绪锚点与机位依据", DRAW, _emotion),
+    Contract("CT1-P0B", "导演决策", "sd-decision-engine/references/emotion-anchor-table.md", "分场节拍与调度，旧稿按段兼容", DRAW, _emotion),
     Contract("CT1-P1A", "世界与人物依据", "sd-script-engine/references/story-bible-and-ip.md", "全剧创作索引、原始材料、分集剧本回签与保护清单", FULL, _world),
     Contract("CT1-P1B", "因果与称呼", "sd-script-engine/references/dialogue-naturalization.md", "关系前后态、触发原因、称呼和禁称", FULL, _relation),
     Contract("CT1-P1C", "角色表演档案", "short-drama-director/references/acting-direction.md", "按基础角色编号继承驱动、声线、动作、眼神和失态条件", FULL, _acting),
@@ -880,7 +907,10 @@ def audit_series(folder, scope, director=None, feed_text=None):
         c.ep = ep[0]
         c.board = c.cfg["values"]["故事板"]
         c.auto = c.board.endswith("自动关联")
-        if scope != "p3" or (home / "04_分镜投喂提示词.md").exists():
+        from compile_feed import scene_format, read_scenes, planned_groups, local_units, preview_pages
+        source = _source(home,"03_导演分镜.md") if (home/"03_导演分镜.md").is_file() else ""
+        scene_mode = scene_format(source)
+        if scope != "p3" or (not scene_mode and (home / "04_分镜投喂提示词.md").exists()):
             c.feed = _source(home, "04_分镜投喂提示词.md") if feed_text is None else feed_text
             if "## P2 ·" in c.feed and "## P4 ·" in c.feed:
                 # validate_prompt may have joined the asset cards in memory.
@@ -891,7 +921,9 @@ def audit_series(folder, scope, director=None, feed_text=None):
     except (OSError, ValueError) as error:
         return ["CT1-P0A " + str(error)], [], []
     try:
-        if c.cfg["mode"] != "M0":
+        if scene_mode and scope=="p3":
+            c.text = ""
+        elif c.cfg["mode"] != "M0":
             from episode_assets import archived_slots
             wiring = _source(home, "02_素材接线单.md")
             c.archive = archived_slots(wiring)
@@ -908,11 +940,23 @@ def audit_series(folder, scope, director=None, feed_text=None):
         try:
             c.director = _source(home, "03_导演分镜.md")
             check_locks.check_spoken(c.cfg, c.director)
-            c.segments = _segments(c.director)
+            if scene_mode:
+                c.script = _source(home,"01_polished/POLISHED_SCRIPT.md")
+                c.shots = read_scenes(c.director,c.script)
+                check_locks._duration(c.cfg["strategy"],c.shots[-1]["end"])
+                if scope=="p3":
+                    c.groups = [c.shots]  # 特效登记按全局镜号直查，不编排单元或预演页。
+                else:
+                    c.pages = [frame_rows(body,c.gate.parse_shots(body),n)
+                               for n,(_,body) in enumerate(local_units(preview_pages(c.shots)),1)]
+                    c.groups = planned_groups(c.director,c.cfg,c.feed)
+                    c.segments = local_units(c.groups,c.cards if c.cfg["mode"]!="M0" else None)
+            else:
+                c.segments = _segments(c.director)
             c.frames = [frame_rows(body, c.gate.parse_shots(body), n)
                         for n, (_, body) in enumerate(c.segments, 1)]
             _require(not c.units or len(c.segments) == len(c.units), "导演稿与 P4 段数不同")
-            _require(not c.cfg["times"] or [d for d,_ in c.segments] == c.cfg["times"], "导演稿段长与立项不符")
+            _require(scene_mode or not c.cfg["times"] or [d for d,_ in c.segments] == c.cfg["times"], "导演稿段长与立项不符")
         except (ValueError, OSError) as error:
             return ["CT4-BLK " + str(error)], [], []
     if scope == "full-project":
@@ -922,6 +966,8 @@ def audit_series(folder, scope, director=None, feed_text=None):
             return ["CT1-P1A " + str(error)], [], []
     failed, passed, notes = [], [], []
     for item in contracts(scope):
+        if scene_mode and scope=="p3" and item.code not in ("CT1-P0A","CT1-P0B","CT4-BLK","CT4-VFX","CT4-NAR"):
+            continue
         try:
             if c.cfg["mode"] == "M0" and item.code.startswith("CT2-") and item.code != "CT2-M0":
                 result = None

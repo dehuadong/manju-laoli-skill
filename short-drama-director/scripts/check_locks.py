@@ -374,7 +374,7 @@ def check_spoken(cfg, body):
         return
     formal = cfg["folder"] / "01_polished/POLISHED_SCRIPT.md"
     expected = check_script(cfg, formal.read_text(encoding="utf-8-sig"), downstream=True)
-    shots = "\n".join(l for l in body.splitlines() if re.search(r"\[镜头\d+\]", l))
+    shots = "\n".join(l for l in body.splitlines() if re.search(r"\[(?:镜头|SH)\d+\]", l))
     roles = {token: actor for actor, token in re.findall(r"([\w·]+)参考(@chr-\d+-图\d+-[^\s@]+) ", body)}
     for token, actor in roles.items():
         shots = shots.replace(actor + token + " ", "@" + actor)
@@ -437,10 +437,11 @@ def episode_config(filename, *, multi=False, preview=False):
             _require(not evidence or any(x in row["value"] for x in evidence), f"{key} 值与确认凭证不符")
     seconds = _field(local, "分段秒数", True)
     times = [float(x) for x in seconds.split("、")] if seconds else []
-    declared_multi = _field(local, "段落类型") == "多段"
+    unit_type = _field(local, "段落类型", True) or "编译时确定"
+    declared_multi = multi if unit_type == "编译时确定" else unit_type == "多段"
     _require(not multi or declared_multi, "多段任务不能登记为单段")
     multi = declared_multi
-    _require(_field(local, "段落类型") in ("单段", "多段") and
+    _require((unit_type in ("单段", "多段") or (unit_type == "编译时确定" and not times)) and
              (not times or (len(times) > 1) == multi), "段落类型与分段不一致")
     # 兼容旧凭证，只规范内存中的有效值，原始文件、证据与散列保持不变。
     for group in (common, rows):

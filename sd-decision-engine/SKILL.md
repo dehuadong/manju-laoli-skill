@@ -9,6 +9,8 @@ version: "9.0.0"
 
 **超自然事件调度**。逐场辨认显形、托梦、附身、遁走、隔空作用及跨空间转移。导演先说明力量如何被察觉、如何作用、怎样收束，再选机位。P3 在本集导演决策区登记事件与逐镜证据。 权威规则与登记格式在 `sd-xuanhuan-engine/references/noncombat-vfx.md`。
 
+**分集阶段优先规则**。D1–D5 逐场确定人物目标、变化和摄影依据，追到 SH 镜头与剪辑点，不按生成单元倒推节拍。 按 `sd-storyboard-engine/references/scene-direction.md` 执行，旧分段样例仅兼容旧稿。
+
 # sd-decision-engine · 决策引擎（导演选型依据层）
 
 【漫剧老李 V9.0.0 套装 · 子技能 · L1 决策层】。本技能是套装新增的**决策层引擎**，融合自 script-writing-studio 的「情境映射」机制。完整全流程从总控 short-drama-director 进入。

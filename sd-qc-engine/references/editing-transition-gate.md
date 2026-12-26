@@ -1,5 +1,8 @@
 # 剪辑转场设计与 Seedance 15 秒分段门
 
+> 分集项目优先执行 `sd-storyboard-engine/references/scene-direction.md`。P3 按场、全集 SH 和时钟创作，预演按场分页。模型切点、局部镜号、逐镜板排格及接线归 P4，旧版分段条款仅用于旧稿。
+
+
 > 精编自《灵境AI漫剧制作流 V3.9.0》manju-editing-transition-designer
 
 ## 〇、定位与边界

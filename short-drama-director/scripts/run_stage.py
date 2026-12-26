@@ -134,6 +134,13 @@ def main():
         if cfg and cfg.get("permission") and args.stage in ("P3", "P4", "FULL", "QC"):
             if check_locks._field(cfg["plan"], "剧本状态") != "已确认":
                 raise ValueError("剧本待确认，保留原版下游与核销报告")
+        if cfg and args.stage in ("P4","P45","FULL","QC"):
+            from compile_feed import scene_format, planned_groups
+            director = cfg["folder"] / "03_导演分镜.md"
+            if director.is_file():
+                source = director.read_text(encoding="utf-8-sig")
+                if scene_format(source):
+                    planned_groups(source,cfg)
         if args.stage == "QC":
             if not cfg or os.path.basename(args.file) != check_locks.PLAN:
                 raise ValueError("QC 须指定 00_分集立项.md")

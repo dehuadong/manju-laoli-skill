@@ -217,7 +217,7 @@ def compile_brief(
     seg_count = max(1, math.ceil(duration / seg_len))
     multi_seg = seg_count > 1
     if config:
-        multi_seg = config["multi"]
+        multi_seg = config["multi"] or multi_seg
         times = config["times"]
         if times:
             if any(not 0 < n <= mspec["max_seg"] for n in times):
@@ -234,6 +234,9 @@ def compile_brief(
         if multi_seg
         else "- 本集目标时长在单段上限内，一镜/单段直出，不设跨段段缝，严禁写定格余量或【接续状态】。"
     )
+    if config and not times:
+        seam_line = "待分镜回签后按 P4 映射逐切点判断"
+        seam_rules_md = "- 先核对实际切点。按画面选择真实尾帧或独立切镜，保留场内节拍和场间转场。"
     combat_rules_md = "\n".join(f"- {r}" for r in cspec["rules"])
 
     first, second = "角色甲", "角色乙"
@@ -254,7 +257,7 @@ def compile_brief(
 
     brief = f"""# 《{episode}》本集精简执行指令（V{VERSION} 动态编译 · 零分支纯净版）
 
-> **使用方式**：本文件已按本集开场锁完成分支裁剪。写分镜与投喂稿时**只需严格执行本文**，不必回头翻阅无关模型/赛道/历史文档；写完后立刻运行文末一键机检命令，**`FAIL=0` 才允许拿去生视频**。
+> **使用方式**：本文件已按本集开场锁完成分支裁剪。P3 按场创作，全集 SH 连号连时，逐场查默片因果、声音和转场证据，回签后用 compile_feed.py --episode 目录 --plan-only 生成 P4 映射。以下模型参数和节奏建议仅供 P4，不改变导演剪辑。编译投喂稿时，不必回头翻阅无关模型/赛道/历史文档；写完后立刻运行文末一键机检命令，**`FAIL=0` 才允许拿去生视频**。
 
 ## 一、本集锁定规格（唯一生效）
 - **模型**：{mspec['name']}（单段上限 `{mspec['max_seg']}s` · 建议 `{seg_len}s × {seg_count} 段` ≈ `{seg_len * seg_count}s` · 单段参考图 `≤{mspec['img_limit']} 张` · 单段字数 `≤{mspec['char_limit']} 字`）
@@ -283,7 +286,7 @@ def compile_brief(
 
 ## 六、本集唯一七段式投喂骨架（直接照抄 · 严禁旧格式）
 
-跨段视频只选两种方式。动作需连续时，用户从已生成的前段截取实际末帧，替换后段唯一的首帧插槽并作为起始图输入，未提供前只留占位。换机位硬切则切换主体或取景，用视线、动作和声音衔接，不重复前段末帧，不留插槽。跳时换场按非连续硬切登记。每个投喂单元独立生成。首帧直接描述本单元已挂载的参考图、可见构图和动作起势。跨段交接说明仅供制作人员核对，留在代码块外。P4 只写镜内可见的位置、朝向、落脚处和动作。运动先交代人物已经站在哪里，再写沿什么路径去往何处。折返、进场和换场只在发生镜交代。保留景别、焦段、视角和运镜。机位编号、坐标、米制调度、轴线表和整段路线留在 P3。影调保留成像、光比与色彩，舍去与场景无关的模板物件。环境核对放在投喂代码块外，每条以「> 段N环境起点」「> 段N环境落点」或「> 段N环境转场」起头。
+跨段视频只选两种方式。动作需连续时，用户从已生成的前段截取实际末帧，替换后段唯一的首帧插槽并作为起始图输入，未提供前只留占位。换机位硬切则切换主体或取景，用视线、动作和声音衔接，不重复前段末帧，不留插槽。跳时换场按非连续硬切登记。每个投喂单元独立生成。首帧直接描述本单元已挂载的参考图、可见构图和动作起势。跨段交接说明仅供制作人员核对，留在代码块外。P4 只写镜内可见的位置、朝向、落脚处和动作。运动先交代人物已经站在哪里，再写沿什么路径去往何处。折返、进场和换场只在发生镜交代。保留景别、焦段、视角和运镜。机位坐标及路线只查对应档案。影调保留成像、光比与色彩，舍去与场景无关的模板物件。环境核对放在投喂代码块外，每条以「> 段N环境起点」「> 段N环境落点」或「> 段N环境转场」起头。
 
 ```text
 【画幅风格】{aspect_cn}，[时代/核心视觉调性]，{seg_type_tag}
@@ -299,7 +302,7 @@ def compile_brief(
 ```
 
 ## 七、两步走交付协议（创作与纠错分离）
-1. **第一遍（导演创作）**：紧盯上方「节奏时钟 + 全景全员入画 + 活人口语 + 视觉动作」，先写出本集 `04_分镜投喂提示词.md`，链接 `[分集接线单](02_素材接线单.md)`，不另写视频段落副本。
+1. **P4（分镜确认后）**：紧盯上方「节奏时钟 + 全景全员入画 + 活人口语 + 视觉动作」，先写出本集 `04_分镜投喂提示词.md`，链接 `[分集接线单](02_素材接线单.md)`，不另写视频段落副本。
 2. **第二遍（代码硬机检 + 定点修）**：写完立刻执行下方命令，只照 `FAIL` 报错定点修改，直到 `FAIL=0` 再进视频生成：
 ```bash
 python3 short-drama-director/scripts/validate_prompt.py 04_分镜投喂提示词.md --model {model} --combat {cspec['validate_flag']} --aspect {aspect} --compact
@@ -312,6 +315,8 @@ python3 sd-feed-engine/scripts/gate_check.py 04_分镜投喂提示词.md --model
         if times:
             timing = "、".join(f"{n:g}" for n in times)
             brief = re.sub(r"建议 `[^`]+` ≈ `[^`]+`", f"共 {sum(times):g} 秒，{len(times)} 段依次为 {timing} 秒", brief)
+        else:
+            brief = re.sub(r"建议 [^·\n]+", "按确认分镜编排完整镜头 ", brief, count=1)
         if "八格" in values["板式"]:
             brief = re.sub(r"角色四格板一律 .*?；道具默认", "角色按已选八格模板；道具默认", brief)
         brief = brief.replace("## 二、出稿前", f"""- 立项版本 {config['version']}，分集覆盖 { '、'.join(config['overrides']) or '无' }
@@ -418,7 +423,7 @@ def main() -> int:
             if cfg.get("permission") and _field(local, "剧本状态", True) == "待确认":
                 raise ValueError("剧本待确认，不编译下游投喂指令")
             cfg["notes"] = _field(local, "本集要求", True) or "按剧本执行"
-            duration = sum(cfg["times"]) or int(_field(local, "预计秒数"))
+            duration = sum(cfg["times"]) or float((_field(local,"预计秒数",True) or _field(local,"确认估时",True) or "0").rstrip("秒"))
             params = {k: cfg[k] for k in ("model", "aspect", "seam", "style", "mode")}
             params.update(duration=duration, episode=cfg["title"], combat=_field(local, "动作强度"),
                           scene_type=_field(local, "场景类型"))

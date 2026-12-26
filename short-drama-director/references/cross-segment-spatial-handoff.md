@@ -1,4 +1,7 @@
-# P3 内部调度 · 跨段空间交接卡（Cross-Segment Spatial Handoff）· ★ 唯一权威
+# P4 生成规划 · 跨段空间交接卡（Cross-Segment Spatial Handoff）· ★ 唯一权威
+
+> 分集项目优先执行 `sd-storyboard-engine/references/scene-direction.md`。P3 按场、全集 SH 和时钟创作，预演按场分页。模型切点、局部镜号、逐镜板排格及接线归 P4，旧版分段条款仅用于旧稿。
+
 
 以下交接卡用于导演内部核对，不粘贴进视频模型正文。P4 执行 feed-mode-and-gates.md 的分集空间核对。
 

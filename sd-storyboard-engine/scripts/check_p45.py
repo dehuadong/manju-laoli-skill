@@ -320,7 +320,10 @@ def main(argv):
     from pathlib import Path
     home = Path(path).resolve().parent.parent
     director = home / "03_导演分镜.md"
-    if director.is_file() and feed_text is None and (home / "04_分镜投喂提示词.md").is_file():
+    source = director.read_text(encoding="utf-8-sig") if director.is_file() else ""
+    if re.search(r"^## SC\d+", source, re.M):
+        feed_text = None
+    elif director.is_file() and feed_text is None and (home / "04_分镜投喂提示词.md").is_file():
         feed_text = (home / "04_分镜投喂提示词.md").read_text(encoding="utf-8-sig")
     errors, warns, stats = check_text(text, path, expected, "--m2" in argv, feed_text)
     if director.is_file() and Path(path).name == "预演故事板.md":
@@ -329,8 +332,10 @@ def main(argv):
         try:
             from audit_contract import _segments, frame_rows, check_preview_frames
             from gate_check import parse_shots
+            from compile_feed import scene_format,read_scenes,local_units,preview_pages
+            units = local_units(preview_pages(read_scenes(source))) if scene_format(source) else _segments(source)
             check_preview_frames(text, [frame_rows(body, parse_shots(body), n) for n, (_, body)
-                                        in enumerate(_segments(director.read_text(encoding="utf-8-sig")), 1)])
+                                        in enumerate(units, 1)])
         except (ImportError, OSError, ValueError) as exc:
             errors.append(f"P45B {exc}")
         finally:

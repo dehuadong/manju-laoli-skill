@@ -473,9 +473,10 @@ def main():
             director = os.path.join(os.path.dirname(a.path), "03_导演分镜.md")
             if os.path.isfile(director):
                 from audit_contract import _segments, frame_rows
-                from compile_feed import visible_shots
+                from compile_feed import visible_shots, scene_format, planned_groups, local_units
                 with open(director, encoding="utf-8-sig") as source:
-                    segments = _segments(source.read())
+                    script = source.read()
+                segments = local_units(planned_groups(script,cfg,text)) if scene_format(script) else _segments(script)
                 bodies = parse_units(text)
                 if len(segments) != len(bodies):
                     raise ValueError("P3 与投喂段数不符")

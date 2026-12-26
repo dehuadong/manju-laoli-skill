@@ -445,8 +445,166 @@ def build_g7_mount_table(segments_meta):
     return "\n".join(lines) + "\n"
 
 
+def scene_format(text):
+    return bool(re.search(r"^## SC\d+|\[SH\d+\]|^分镜版本：分场", text, re.M))
+
+
+def read_scenes(text, script=""):
+    """读取全集时钟，不读取任何模型、素材或投喂文件。"""
+    from audit_contract import _require, check_visible_copy
+    check_visible_copy(text, "P3")
+    _require(not re.search(r"^## 段|\[镜头\d+\]|投喂单元|实际尾帧|段\d+动作衔接|@(?:chr|prp|scn|pos|stb)-\d|CLEAN_GRID|Seedance|分段秒数|格\d+对镜", text, re.M | re.I), "分场导演稿混入生成参数、局部镜号或接线")
+    headers = list(re.finditer(r"^## (SC\d{3,}) .+$", text, re.M))
+    ids = [m[1] for m in headers]
+    _require(ids and len(set(ids)) == len(ids), "缺场次或场次重复")
+    if script:
+        expected = re.findall(r"^(?:EP\d+-)?(SC\d+)\s", script, re.M)
+        _require(not expected or expected == ids, "场次与拍摄稿顺序不一致")
+    shots = []
+    cursor = 0
+    for h, m in enumerate(headers):
+        sc = m[1]
+        body = text[m.end():headers[h+1].start() if h+1 < len(headers) else None].split("\n## ")[0]
+        lines = re.findall(r"^- (\d+):([0-5]\d(?:\.\d{1,2})?)-(\d+):([0-5]\d(?:\.\d{1,2})?) \[(SH\d+)\] (.+)$", body, re.M)
+        rows = re.findall(r"^\| *(SH\d+) *\|([^|\n]+)\|([^|\n]+)\|([^|\n]+)\|$", body, re.M)
+        _require(lines and len(lines) == len(rows), sc+" 镜行与三态表不齐")
+        first = len(shots)
+        for (a,b,c,d,key,line), row in zip(lines, rows):
+            start, end = round(int(a)*60+float(b),2), round(int(c)*60+float(d),2)
+            _require(key == row[0] == f"SH{len(shots)+1:03d}" and start == cursor < end, key+" 全局镜号或时钟断裂")
+            _require(re.fullmatch(r".+?[・·].+?mm\s*[・·].+?[・·].+?。画面主体：.+背景：.+声音：.+", line), key+" 缺摄影、表演、环境或声音")
+            _require(all(v.strip() and not re.search("同上|待补|同前|沿用上镜|[{}]",v) for v in row[1:]), key+" 缺画面状态")
+            for lo, hi in re.findall(r"([\d.]+)-([\d.]+)s\{", line):
+                _require(0 <= float(lo) < float(hi) <= end-start+1e-6, key+" 对白拍越界")
+            picture = line.split("声音：")[0]
+            _require(not re.search(r"台词[：:]", picture) and
+                     not re.search(r"@[\w·]+（[^）]+）：“", re.sub(r"[\d.]+-[\d.]+s\{[^{}]+\}", "", picture)),
+                     key+" 画内发声须内联到动作拍")
+            cursor = end
+            shots.append(dict(sc=sc, key=key, start=start, end=end, line=line, states=row[1:], cut=""))
+        local = {x["key"]:x for x in shots[first:]}
+        for label in ("戏剧任务", "调度", "节拍"):
+            _require(re.search("^"+label+r"：\S.+", body, re.M), sc+" 缺"+label)
+        for key, reason in re.findall(r"^剪辑：(SH\d+) (.+)$", body, re.M):
+            _require(key in local and not local[key]["cut"], sc+" 剪辑锚点错位或重复")
+            local[key]["cut"] = reason
+        def silent(s):
+            return re.sub(r"\{[^{}]*\}", "", s["line"].partition("画面主体：")[2].partition("声音：")[0])
+        for label in ("默片", "声画"):
+            proof = re.findall("^"+label+r"审片：(SH\d+)「([^」]+)」→(SH\d+)「([^」]+)」 (.+)$", body, re.M)
+            _require(len(proof)==1, sc+" 缺"+label+"审片证据")
+            left, before, right, after, note = proof[0]
+            _require(left in local and right in local and left <= right and
+                     len(before.strip())>=2 and len(after.strip())>=2 and
+                     ((before in silent(local[left]) and after in silent(local[right])) if label=="默片" else
+                      (before in local[left]["line"].split("声音：")[-1] and after in local[right]["line"])), sc+" "+label+"审片未对应实镜")
+        if h:
+            prev, new = shots[first-1], shots[first]
+            link = re.findall(r"^入场：(连续|省略|转场) (SH\d+)「([^」]+)」→(SH\d+)「([^」]+)」 (.+)$", body, re.M)
+            _require(len(link)==1, sc+" 缺场间衔接证据")
+            kind, left, before, right, after, reason = link[0]
+            _require(left==prev["key"] and right==new["key"] and before in prev["states"][2]
+                     and after in new["states"][0], sc+" 场间落点与起势不符")
+            new["entry"] = (kind,reason)
+    _require(len(shots)==text.count("[SH") and len(shots)==len(re.findall(r"^\| *SH\d+",text,re.M)), "存在未归场镜头或无效画面表")
+    if script and expected:
+        from check_locks import script_lines
+        spoken = [(s["sc"],who,words) for s in shots for who,words in
+                  re.findall(r"(?:@|[\s<])([\w·]+)（[^）\n]+）：“(.*?)”",s["line"])]
+        _require(spoken==script_lines(script),"逐场台词或揭示时点与回签稿不一致")
+    return shots
+
+
+def preview_pages(shots):
+    """预演随场分页，独立于视频模型。"""
+    from itertools import groupby
+    pages = []
+    for _, items in groupby(shots, key=lambda s:s["sc"]):
+        scene = list(items)
+        pages.extend(scene[i:i+9] for i in range(0,len(scene),9))
+    return pages
+
+
+def plan_units(shots, limit):
+    """整镜动态规划。保留场界与导演剪辑点，避免短尾和动作中断。"""
+    best = {0:(0, [])}
+    for j, last in enumerate(shots, 1):
+        for i in range(j-1, -1, -1):
+            length = round(last["end"]-shots[i]["start"],2)
+            if length > limit:
+                break
+            if i not in best:
+                continue
+            penalty = 0 if i==0 or "entry" in shots[i] else (1 if shots[i-1]["cut"] else 5)
+            score = best[i][0]+4+penalty+4*(1-length/limit)**2
+            if j not in best or score < best[j][0]:
+                best[j] = score, best[i][1]+[shots[i:j]]
+        if j not in best:
+            raise ValueError(last["key"]+" 单镜超过上限，请人工设计镜内续拍，禁止截断或改写分镜")
+    return best[len(shots)][1]
+
+
+def mapping_lines(groups):
+    return [f"> 单元{n}镜号："+"、".join(f"镜{i}={s['sc']}/{s['key']}" for i,s in enumerate(group,1))
+            for n,group in enumerate(groups,1)]
+
+
+def local_units(groups, cards=None):
+    """将全局镜行投影到既有 P4 编译和逐格检查接口。"""
+    def stamp(t):
+        ticks = round(100*t)
+        return f"{ticks//6000:02d}:{ticks%6000/100:05.2f}".rstrip("0").rstrip(".")
+    result = []
+    for n, group in enumerate(groups,1):
+        first = group[0]
+        base = first["start"]
+        lines = ["首镜起势："+first["states"][0]]
+        if n>1:
+            prev = groups[n-2][-1]
+            kind, why = first.get("entry", ("连续", prev["cut"] or "按相邻镜头的取景变化切换视点"))
+            if kind!="连续":
+                cut = "非连续（"+why.replace("（","(").replace("）",")")+"）"
+            elif prev["states"][2]==first["states"][0]:
+                cut = "真实尾帧"
+            else:
+                cut = "换机位硬切"
+                lines.append(f"> 段{n}换机位理由：{why}")
+            lines.append(f"> 段{n}动作衔接：{cut}")
+        if cards is not None:
+            slots = [k for k,v in cards.items() if v["uid"].startswith("STB-") and v["fields"][4]==str(n)]
+            if len(slots)!=1:
+                raise ValueError(f"单元{n} 缺唯一逐镜板接线")
+            lines.append(slots[0]+" · "+"、".join(f"格{i}对镜{i}" for i in range(1,len(group)+1))+"。")
+        for i,s in enumerate(group,1):
+            lines.append(f"- {stamp(s['start']-base)}-{stamp(s['end']-base)} [镜头{i}] "+s["line"])
+            lines.append(f"|镜{i}|"+"|".join(s["states"])+"|")
+        result.append((round(group[-1]["end"]-base,2),"\n".join(lines)))
+    return result
+
+
+def planned_groups(text, cfg, feed=None):
+    import hashlib
+    from compile_episode_brief import MODEL_SPECS
+    from check_locks import _field, _duration, check_spoken
+    from audit_contract import _require
+    plan = cfg["plan"]
+    _require(_field(plan,"分镜状态",True)=="已确认" and
+             re.fullmatch("用户确认「.+」",_field(plan,"分镜回签",True) or "") and
+             _field(plan,"分镜摘要",True)==hashlib.sha256(text.encode()).hexdigest(),
+             "分镜待确认或已变更，暂停 P4")
+    check_spoken(cfg,text)
+    shots = read_scenes(text,(cfg["folder"]/"01_polished/POLISHED_SCRIPT.md").read_text(encoding="utf-8-sig"))
+    _duration(cfg["strategy"], shots[-1]["end"])
+    groups = plan_units(shots,MODEL_SPECS[cfg["model"]]["max_seg"])
+    if feed is not None:
+        _require(re.findall(r"^> 单元\d+镜号：.*$",feed,re.M)==mapping_lines(groups), "P4 全局镜号映射过期或缺失")
+        times = re.findall(r"^## 【投喂单元.*?·\s*([\d.]+)秒\s*$",feed,re.M)
+        _require([float(t) for t in times]==[d for d,_ in local_units(groups)],"P4 单元时长偏离镜号映射")
+    return groups
+
+
 def cut_plan(segment, n, archive=()):
-    """由 P3 直接指定视频切法。旧稿已退役的内部编号只读迁移。"""
+    """读取 P4 映射切法或旧版分段稿。旧稿已退役的内部编号只读迁移。"""
     def field(label):
         values = re.findall(r"^" + label + r"：([^\n]*)$", segment, re.M)
         if len(values) > 1 or values and not values[0].strip():
@@ -513,7 +671,7 @@ def bind_shot(line, shot, mapping, variants):
     return re.sub(pattern, expand, line)
 
 
-def compile_episode(home):
+def compile_episode(home, template=None, plan_only=False):
     """分集增量编译。保留已审的非镜行字段，以 P3、接线和画面表重建镜行与故事板用途。"""
     from pathlib import Path
     from audit_contract import _segments, frame_rows, check_visible_copy, check_spatial_refs, check_board_refs
@@ -525,7 +683,19 @@ def compile_episode(home):
         sys.path.pop(0)
     home = Path(home)
     read = lambda name: (home / name).read_text(encoding="utf-8-sig")
-    segments = _segments(read("03_导演分镜.md"))
+    import check_locks
+    source = read("03_导演分镜.md")
+    groups = None
+    if scene_format(source):
+        cfg = check_locks.episode_config(home / check_locks.PLAN)
+        groups = planned_groups(source,cfg)
+        if plan_only:
+            return "\n\n".join(f"## 【投喂单元 {n}/{len(groups)} · 段{n}】{group[0]['sc']} · {length:g}秒\n{mapping}\n{body}"
+                               for n,(group,mapping,(length,body)) in enumerate(zip(groups,mapping_lines(groups),local_units(groups)),1))
+    else:
+        if plan_only:
+            raise ValueError("请先将旧版分段分镜迁移为分场稿")
+        segments = _segments(source)
     cards = {}
     wiring = home / "02_素材接线单.md"
     ledger = read(wiring.name)
@@ -533,9 +703,14 @@ def compile_episode(home):
     for card in cards.values():
         if card["uid"].startswith("STB-"):
             check_board_refs(card["body"], cards, card["uid"])
-    if not (home / "04_分镜投喂提示词.md").is_file():
+    if groups:
+        segments = local_units(groups,cards if cfg["mode"]!="M0" else None)
+    base = Path(template) if template else home / "04_分镜投喂提示词.md"
+    if not base.is_file():
         raise ValueError("--episode 为增量编译，缺少已审 P4 栏目底稿")
-    text = read("04_分镜投喂提示词.md")
+    text = base.read_text(encoding="utf-8-sig")
+    if groups:
+        planned_groups(source,cfg,text)
     units = gate.parse_units(text)
     if len(units) != len(segments):
         raise ValueError("P4 既有单元与 P3 段数不一致")
@@ -618,6 +793,8 @@ def compile_episode(home):
 
 def main():
     ap = argparse.ArgumentParser(description="漫剧老李 V9.0.0 P4 投喂自动装配编译器")
+    ap.add_argument("--plan-only",action="store_true",help="仅从回签分场稿与模型编排 P4 单元")
+    ap.add_argument("--template",help="本轮审定的 P4 七栏底稿，可用于首次编译")
     ap.add_argument("--episode", help="分集目录，按P3重编现有P4镜行及故事板用途")
     ap.add_argument("--state", help="project_state.json 路径")
     ap.add_argument("--out", help="输出投喂稿 .md 路径（不指定则打印到标准输出）")
@@ -628,7 +805,10 @@ def main():
     if bool(args.episode) == bool(args.state):
         ap.error("请选择 --episode 或 --state")
     if args.episode:
-        md = compile_episode(args.episode)
+        try:
+            md = compile_episode(args.episode,args.template,args.plan_only)
+        except (ValueError,OSError) as error:
+            ap.error(str(error))
     else:
         md = compile_project_to_feed(json.load(open(args.state, encoding="utf-8")))
     if args.out:
