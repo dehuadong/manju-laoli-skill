@@ -21,9 +21,21 @@ import script_feed_diff as diff
 
 
 class PictureInheritanceTests(unittest.TestCase):
+    def test_camera_data_stays_in_archive(self):
+        from types import SimpleNamespace
+        for line in ("镜序机位：", "CAM-012 2/3/4/0", "2/3/4/0 1/2/3/-7"):
+            with self.assertRaisesRegex(ValueError, "重复机位数据"):
+                audit._camera(SimpleNamespace(segments=[(1, line)], director=line))
+
+    def test_archive_data_stays_out_of_boards(self):
+        audit.check_visible_copy('近景，50mm，侧面平视。画左人物望向门边。“还差两米。”', '样稿')
+        for text in ('空间路线：入口→台阶', '机位侧=南侧朝北', '段2逐格投影', '高差+0.4米', '领先两米', 'CAM-003', '面朝北方', '南低北高', '向前走3米', '摄影机坐标(1,2,3)'):
+            with self.assertRaisesRegex(ValueError, "档案参数"):
+                audit.check_visible_copy(text, '样稿')
+
     def test_same_moment_and_camera(self):
         line = "[镜头1] 全景 ・ 35mm ・ 平视 ・ 微推。画面主体：抬手。背景：窗边，晨光。声音：风。"
-        body = "机位侧=南侧朝北；\n|镜1|垂手|左手抬至肩前|掌心向外|"
+        body = "|镜1|垂手|左手抬至肩前|掌心向外|"
         shots = [(1, 0, 2, line)]
         frames = audit.frame_rows(body, shots, 1)
         panel = "第1格：" + audit.frame_cells(frames)[0]
@@ -36,12 +48,7 @@ class PictureInheritanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit.frame_rows(body.split("|")[0], shots, 1)
         with self.assertRaises(ValueError):
-            audit.frame_cells(frames, frames)
-        after = audit.frame_rows(body.replace("垂手", "掌心向外"), shots, 2)
-        cells = audit.frame_cells(after, frames)
-        self.assertEqual([s[:2] for s in cells], ["末态", "起势", "发展"])
-        with self.assertRaises(ValueError):
-            audit.check_cells("第1格：" + cells[0], cells, "衔接")
+            audit.check_cells("第1格：错误动作", audit.frame_cells(frames), "逐镜板")
 
     def test_no_visual_pass_by_default(self):
         from types import SimpleNamespace
@@ -64,6 +71,52 @@ class PictureInheritanceTests(unittest.TestCase):
                 audit._visual(c)
 
 
+class CameraProjectionTests(unittest.TestCase):
+    def test_spatial_asset_wiring(self):
+        cards = {
+            "图3": dict(uid="SCN-001", fields=["图3", "@scn-001", "庭院", "五宫格", "1", "", "", "视频候选"]),
+            "图4": dict(uid="POS-001", fields=["图4", "@pos-001", "对坐", "轴测", "1", "", "", "视频候选"]),
+            "图5": dict(uid="STB-001", fields=["图5", "@stb-001", "会面", "逐镜板", "1"]),
+        }
+        scene = "参考@scn-001-图3-庭院 取石桌和树影。"
+        pose = "参考@pos-001-图4-对坐 镜1起锁定人物空间站位，其中蓝色人偶对应甲。"
+        audit.check_spatial_refs("【场景资产】" + scene + pose, cards, 1)
+        for bad in (scene, pose, scene + pose + pose, scene + pose.split(" 镜")[0]):
+            with self.assertRaises(ValueError):
+                audit.check_spatial_refs("【场景资产】" + bad, cards, 1)
+        audit.check_board_refs(scene + pose, cards, "STB-001")
+        for optional in ("第1格：画左人物抬头。", scene, pose):
+            audit.check_board_refs(optional, cards, "STB-001")
+        for bad in (scene + "参考@图4 对坐。", scene + pose.replace("对坐", "错名"),
+                    scene + pose.replace("对坐 ", "对坐"), scene + pose.replace("图4", "图3")):
+            with self.assertRaises(ValueError):
+                audit.check_board_refs(bad, cards, "STB-001")
+        with self.assertRaises(ValueError):
+            audit.check_board_refs("参考@图3 庭院。", cards, "STB-001")
+
+    def test_grid_aspect(self):
+        audit._check_layout("单格16:9，净画区8:3，3列2行", "16:9", 6, "grid")
+        audit._check_layout("单格9:16，净画区27:16，3列1行", "9:16", 3, "bridge")
+        for wrong in ("单格16:9，净画区16:9，3列2行", "单格9:16，净画区8:3，3列2行"):
+            with self.assertRaises(ValueError):
+                audit._check_layout(wrong, "16:9", 6, "grid")
+
+    def test_projection(self):
+        points = {"左": (0,-1,0), "右": (0,1,0), "后": (3,0,0)}
+        shot = audit._project((2,0,0,0), "东侧朝西", 36, "16:9", points)
+        self.assertIn("左(0.0,50.0)", shot)
+        self.assertIn("右(100.0,50.0)", shot)
+        self.assertIn("后在机后", shot)
+        self.assertIn("出框", audit._project((2,0,0,0), "东侧朝西", 85, "16:9", points))
+        with self.assertRaises(ValueError):
+            audit._project((2,0,0,91), "东侧朝西", 36, "16:9", points)
+
+    def test_planning(self):
+        for view, expected in [("五宫格场景图", True), ("轴测白模", True), ("特效形态参考", False),
+                               ("同机位透视实景", False)]:
+            self.assertEqual(audit._planning(dict(uid="SCN-101", fields=[""]*3+[view])), expected)
+
+
 class EffectTests(unittest.TestCase):
     def scene(self):
         from types import SimpleNamespace
@@ -79,6 +132,7 @@ class EffectTests(unittest.TestCase):
 
     def test_effect_contract(self):
         for scope in ("p3", "agent-bundle", "full-project"):
+            self.assertIn("CT4-CAM", [x.code for x in audit.contracts(scope)])
             self.assertIn("CT4-VFX", [x.code for x in audit.contracts(scope)])
         c = self.scene()
         self.assertIn("2 个特效镜", audit._effects(c))
@@ -156,13 +210,58 @@ class ContractRegistryTests(unittest.TestCase):
         for change in (dict(authority="missing.md"), dict(check=None), dict(scopes=("unknown",))):
             self.assertTrue(audit.contract_errors([item._replace(**change)]))
 
+    def test_feed_variants_per_shot(self):
+        from compile_feed import bind_shot, shot_variants
+        first, last = "甲@chr-001-图1-常服 ", "甲@chr-002-图2-礼服 "
+        head = "甲参考" + first[1:] + "出场。甲参考" + last[1:] + "入席。"
+        prefix = "- 造型绑定：段1 甲 "
+        assigned = shot_variants(prefix + "镜1-2=图1 镜3=图2", 1, head, 3)
+        self.assertEqual(bind_shot("@甲转身", 2, {"甲": last}, assigned), first + "转身")
+        self.assertEqual(bind_shot("@甲落座", 3, {"甲": first}, assigned), last + "落座")
+        for bad in ("", "镜1=图3", "镜1-3=图1 镜3=图2", "镜4=图1", "镜1=图1"):
+            with self.assertRaises(ValueError):
+                bind_shot("@甲抬手", 2, {"甲": last}, shot_variants(prefix + bad, 1, head, 3))
+
+    def test_cut_policy(self):
+        from compile_feed import cut_plan
+        link = "> 段2动作衔接："
+        swap = "\n> 段2换机位理由：反打看清来人"
+        self.assertEqual(cut_plan(link + "真实尾帧", 2), ("真实尾帧", ""))
+        self.assertEqual(cut_plan(link + "换机位硬切" + swap, 2), ("换机位硬切", "反打看清来人"))
+        self.assertEqual(cut_plan(link + "非连续（次日）", 2), ("非连续（次日）", ""))
+        for invalid in ("图3", "", "换机位硬切", "真实尾帧" + swap, "非连续（）", "非连续（次日）" + swap):
+            with self.assertRaises(ValueError):
+                cut_plan(link + invalid, 2)
+
+    def test_shared_cut_inherits_last_frame(self):
+        from compile_feed import check_cut
+        before = ("特写", "特写。", "抬头", "看向右", "仰望")
+        after = ("中景", "中景。", "仰望", "伸手", "接住")
+        check_cut("真实尾帧", before, after)
+        with self.assertRaises(ValueError):
+            check_cut("真实尾帧", before, before)
+        with self.assertRaises(ValueError):
+            check_cut("换机位硬切", before, after)
+
+    def test_feed_uses_visible_action(self):
+        from compile_feed import visible_action
+        spoken = '0-1s{@甲（低声）：“高出两米的门。”}'
+        source = "切内景，机位侧=南侧朝北；画框映射=西左东右。" + spoken + "望向高出两米的平台。"
+        self.assertEqual(visible_action(source), "切内景。" + spoken + "望向较高处的平台。")
+        for tag in ("承接上一段收尾", "首帧紧接上一镜"):
+            unit = "【站位声明】画左站立\n【时间轴分镜】\n00:00-00:02 [镜头1] " + tag
+            self.assertTrue(any("首镜依赖" in e for e in gate.check_g7_g8_v76(unit, [unit])[0]))
+        for tag in ("CAM-001", "空间路线：", "机位侧=北侧朝南"):
+            unit = "【站位声明】门边\n" + tag + "\n【时间轴分镜】"
+            self.assertTrue(any("G8-HANDOFF" in e for e in gate.check_g7_g8_v76(unit, [unit])[0]))
+
     def test_p3_before_and_after_feed(self):
         from types import SimpleNamespace
         line = "00:00-00:02 [镜头1] 中景 ・ 35mm ・ 平视 ・ 固定。画面主体：抬手。背景：门。声音：风。"
-        draft = "|调度1|主动|向前|空手|\n## 段1 起步 · 0–2秒\n机位侧=南侧朝北；画框映射=西左东右；固定可见锚=门 轴线锁定\n空间路线：镜1至1，南侧朝北，西左东右，入口→门，高差+1米。上坡。\n- " + line
+        draft = "|调度1|主动|向前|空手|\n## 段1 起步 · 0–2秒\n- " + line
         c = SimpleNamespace(director=draft, segments=audit._segments(draft), gate=gate, units=[])
         c.cfg, c.cards, c.board = {"mode": "M0"}, {}, ""
-        c.frames = [[("中景", "中景，机位在南侧朝北，平视。", "垂手", "抬手", "停住")]]
+        c.frames = [[("中景", "中景，平视。", "垂手", "抬手", "停住")]]
         with tempfile.TemporaryDirectory() as folder:
             c.root = Path(folder).resolve()
             c.home = c.root / "分集"
@@ -174,10 +273,10 @@ class ContractRegistryTests(unittest.TestCase):
                 audit._blocking(c)
             source.write_text(doc, encoding="utf8")
             self.assertIn("1 镜", audit._blocking(c))
-            c.units = [c.segments[0][1]]
+            c.units = ["【时间轴分镜】\n- " + line]
             self.assertIn("1 镜", audit._blocking(c))
-            c.units = [c.units[0].replace("高差+1", "高差-1")]
-            with self.assertRaisesRegex(ValueError, "P4空间路线"):
+            c.units = [c.units[0].replace("中景", "特写")]
+            with self.assertRaisesRegex(ValueError, "投喂镜行"):
                 audit._blocking(c)
             c.units = []
             for old, new, error in (("西左东右", "东左西右", "投影"),
@@ -334,14 +433,14 @@ class EpisodeAssetsTests(unittest.TestCase):
         self.wiring.parent.mkdir()
         self.index = self.library / "00_全剧资产索引.md"
         self.index.write_text(
-            "|[PRP-001](道具/prp-001-图3-道具.md)|道具|第01集图3|—|道具|第01集图3、第02集图1|\n"
+            "|[PRP-001](道具/prp-001-图3-道具.md)|道具|第01集图3|—|道具|第01集图3、第02集图3|\n"
             "|[PRP-002](道具/prp-002-图2-旧道具.md)|旧道具|第02集图2|PRP-001|道具|第02集图2|\n", encoding="utf8")
         self.base = self.library / "道具/prp-001-图3-道具.md"
         self.base.write_text("# PRP-001 · 道具 · 静物\n\n```text\n新建原文\n```", encoding="utf8")
         self.delta = self.library / "道具/prp-002-图2-旧道具.md"
         self.delta.write_text("# PRP-002 · 旧道具 · 静物\n\n```text\n【变体母版】PRP-001\n【差异】添一道划痕\n```", encoding="utf8")
         self.sheet = ("|图号|编码|名字|视图|引用段落|只控制什么|不控制什么|状态|备注|全剧编号|处理|母版|\n"
-                      "|图1|@prp-001|道具|静物|1|外观|动作|沿用已有||[PRP-001](../素材资产/道具/prp-001-图3-道具.md)|复用|第01集图3|\n"
+                      "|图3|@prp-001|道具|静物|1|外观|动作|沿用已有||[PRP-001](../素材资产/道具/prp-001-图3-道具.md)|复用|第01集图3|\n"
                       "|图2|@prp-002|旧道具|静物|1|外观|动作|待生成||[PRP-002](../素材资产/道具/prp-002-图2-旧道具.md)|变体|第01集图3|\n")
 
     def test_split_feed(self):
@@ -354,11 +453,15 @@ class EpisodeAssetsTests(unittest.TestCase):
         self.assertTrue(result.endswith("原始台词\n"))
         self.assertEqual(self.resolve(Path("legacy.md"), "旧合稿"), "旧合稿")
 
+    def test_reuse_keeps_first_number(self):
+        self.index.write_text(self.index.read_text(encoding="utf8").replace("第02集图3", "第02集图8"), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "复用须沿用首用图号"):
+            self.resolve(self.wiring, self.sheet.replace("图3|@prp-001", "图8|@prp-001"))
+
     def test_slot_independent_of_asset_id(self):
-        sheet = self.sheet.replace("图1|", "图8|")
-        index = self.library / "00_全剧资产索引.md"
-        index.write_text(index.read_text(encoding="utf8").replace("第02集图1", "第02集图8"), encoding="utf8")
-        self.assertIn("图8|@prp-001", self.resolve(self.wiring, sheet))
+        sheet = self.sheet
+        index = self.index
+        self.assertIn("图3|@prp-001", self.resolve(self.wiring, sheet))
         for bad in ("@prp-008", "@prp-01", "@pos-001"):
             with self.assertRaises(ValueError):
                 self.resolve(self.wiring, sheet.replace("@prp-001", bad))

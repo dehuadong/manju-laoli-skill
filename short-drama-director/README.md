@@ -1,7 +1,7 @@
 # 漫剧老李 AIGC 创作全流程 Skill · V9.0.0 正式版（Short-Drama Director Suite）
 
-![规则库](https://img.shields.io/badge/规则库-54%20份-blue)
-![文件](https://img.shields.io/badge/文件-171-blue)
+![规则库](https://img.shields.io/badge/规则库-55%20份-blue)
+![文件](https://img.shields.io/badge/文件-172-blue)
 ![机检](https://img.shields.io/badge/机检-C1~C41-blue)
 
 从 [总控](SKILL.md) 进入。参考图方案见 [素材与接线单](references/asset-delivery-modes.md)。
@@ -34,7 +34,7 @@
 > - **B 画幅**：16:9 / 9:16 / 21:9 　|　**D 段缝衔接方式**（仅多段任务）：精简二选一 **① 换机位硬切（首选推荐） / ② 尾帧定格承接（末 0.5s 稳停定格）**——两项独立弹出，禁止合并为「①+②」；③ 空镜过渡 / ④ **技巧型转场** 为后台按需软技法（C 交付形态锁已取消：统一 `*.md` 主档）
 >
 > **四层纵深架构**：
-> - **L0 总控层**：`short-drama-director`（〇·1 素材来源 / **素材形态 M0·M1·M2** / 锁系统 / **54 份规则库（含 style-bible 画风锁知识库 8 份）** / 七段式 / C1~C26 机检（**含增量主码 C27a~d 对话戏节奏与台词密度下限 / C28a~c 台词机械化探测 / C29 资产状态偏离 / C30a~d 外挂指纹与交接探针 · 编号不重排**） / P0~P2 门禁 / **★场面调度与站位决策层 `blocking-direction.md`** / **★素材形态与接线单 `asset-delivery-modes.md`**）
+> - **L0 总控层**：`short-drama-director`（〇·1 素材来源 / **素材形态 M0·M1·M2** / 锁系统 / **55 份规则库（含 style-bible 画风锁知识库 8 份）** / 七段式 / C1~C26 机检（**含增量主码 C27a~d 对话戏节奏与台词密度下限 / C28a~c 台词机械化探测 / C29 资产状态偏离 / C30a~d 外挂指纹与交接探针 · 编号不重排**） / P0~P2 门禁 / **★场面调度与站位决策层 `blocking-direction.md`** / **★素材形态与接线单 `asset-delivery-modes.md`**）
 > - **L1 决策层**：`sd-decision-engine`（情境映射 E01~E15 + 80/15/5 权重 + 情绪锚点表 + 构图雷区 A/B 双态白名单）——回答"这场戏该用什么镜头"
 > - **L2 生产层**：`sd-recon-engine`（素材采风）· `sd-script-engine`（+反捧杀/创作笔记/五视角审稿/会诊警报/台词七维/节奏矩阵）· `sd-asset-engine`（+场景连续性/道具单实例锁/人群调度/**坐标系与 SET_STATE 状态变体**/**按素材形态产出 + 接线单**）· `sd-storyboard-engine`（+段内衔接5维/运镜5模式/**★故事板图·面板链**）· `sd-combat-engine`（+摄影机行为锁/战场速查）· `sd-xuanhuan-engine` · `sd-real-engine`
 > - **L3 交付层**：`sd-feed-engine`（A/B/C 输出模式 + 投喂层闸门**（闸门 6 = 编号一致性 + 素材形态一致性）** + 素材映射/人物锚定 + **《素材接线单》** + 多段衔接 + 工程语言清洗）· `sd-qc-engine`（+后期音乐与声音设计：BGM Cue Sheet / 音乐搜索词 / AI 音乐提示词 / 版权检查；**一致性门按素材形态改判**）
@@ -80,7 +80,7 @@
 | **外挂参考** | `dialect-voice-control-dictionary` | **全国 50 套方言 AI 配音控制词典**：50 地区方言听感控制口径 + 总控 12 条；服务「对白语气位」音质维；**非规则域 · 按需调用 · 不设门禁** |
 | 管线 | `asset-first-pipeline` | **Asset-First 六阶段（★权威）**：P0~P5 唯一生产顺序（**A0~A3 按任务复杂度分级触发；本文件管 A 轴**）。**门禁 1~5 按素材形态改判**，速查表在本文件、判定细则归 `asset-delivery-modes` |
 | **素材形态** | `asset-delivery-modes` | **本包不持有图**：M0 纯提示词 / M1 编号占位（默认）/ M2 已入库 · 门禁按形态改判表 · 文字锁 Text-Lock 六条 · **《素材接线单》模板与硬约束** · 三不一要 · 与 A0~A3 正交关系 · 状态枚举映射 |
-| **场面调度** | `blocking-direction` | **★场面调度与站位决策层**：导演稿文字平面图（场景坐标系 · **解禁**）/ 权力几何 / 节拍闭环 / 说话者-听者-反应者链与群戏三级 / 关键道具持有·手位·落点 / 镜头策略四模式决策入口 |
+| **场面调度** | `blocking-direction` | **★场面调度与站位决策层**：场景空间设定档案平面图/ 权力几何 / 节拍闭环 / 说话者-听者-反应者链与群戏三级 / 关键道具持有·手位·落点 / 镜头策略四模式决策入口 |
 | 画幅 | `aspect-ratio-adaptation` | **画幅强制三选一 + 全流程路由（★权威）**：16:9 / 9:16 / 21:9 与模型版本同规格前置锁定，未指定不动笔；用户指令优先 |
 | 平台 | `agent-platform-adapters` | 多 Agent 平台适配（OpenClaw/WorkBuddy/豆包Coze/Dify）+ 豆包 JSON 分块 |
 | 剧本 | `screenplay-gate-engine` | 五阶门控（前提/结构/节拍/世界观/专业排版） |
@@ -154,7 +154,7 @@ python3 scripts/check_package.py
 
 > ⛔ 本包**无编译产物**——改规则 = 直接改原文，改完跑一次 `check_package.py` 即可。（原「运行态微核 `agent-system-core.md` + 编译器 `build_core.py`」已于 2026-10-13 整环移除，见 `CHANGELOG.md`。）
 
-检查：SKILL frontmatter 完整性、references 清单（54 份，含 style-bible）、语义回归（模型口径残留 / 4 View 口径 / Prompt 格式命名 / LEGACY 标记 / README-SKILL 版本一致 / **素材来源层完整性（㉑）** / **场面调度权威完整性** / **故事板图标准完整性** / **场景空间事实五件事完整性** / **素材形态权威完整性** / **方言外挂** / **打斗规程吸收** / **三份出图模板完整性——九宫格/立绘/道具** / **机检 C 码一致性——脚本 ⊆ 手册** / **打戏护栏域——两份打戏新库 + C21 三处互锁** / **微核移除固化域（[E*15·m]）**）。
+检查：SKILL frontmatter 完整性、references 清单（55 份，含 style-bible）、语义回归（模型口径残留 / 4 View 口径 / Prompt 格式命名 / LEGACY 标记 / README-SKILL 版本一致 / **素材来源层完整性（㉑）** / **场面调度权威完整性** / **故事板图标准完整性** / **场景空间事实五件事完整性** / **素材形态权威完整性** / **方言外挂** / **打斗规程吸收** / **三份出图模板完整性——九宫格/立绘/道具** / **机检 C 码一致性——脚本 ⊆ 手册** / **打戏护栏域——两份打戏新库 + C21 三处互锁** / **微核移除固化域（[E*15·m]）**）。
 
 ---
 

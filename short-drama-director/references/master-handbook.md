@@ -16,7 +16,7 @@
 > 「**这场打戏人物老是站错位、前后对不上**」（**→ 调度环 `blocking-direction.md`：先建场景坐标系与文字平面图，再逐拍走闭环**）
 > 「**给我出一版故事板，我要照着它生视频**」（**→ `sd-storyboard-engine` 出的故事板图：每段一张、动作相位拆格、CLEAN_GRID 无文字版**）；「**要实拍式分镜预演卡/走位平面图**」（**→ 同引擎 §十一 SHOT_TEXT 卡：俯视走位图头 + 逐镜线稿卡，只给人看不进投喂**）；「**要剧情推演四宫格/六宫格/九宫格、固定人物的推演图**」（**→ 同引擎 `plot-deduction-grid.md`：每场一张连续叙事宫格，身份锁/场景锁/风格锁**）；「**这段场景复杂，帮我附个预演故事板 / 我想先看看这段戏长什么样 / 这段老是抽卡**」（**→ P4.5 预演故事板 `p45-previs-storyboard.md`：**交付时另附一份 `故事板/预演故事板.md`**，里面是一段一份的**叙事体故事板提示词**，你拿去图像平台自己出预演图看戏；**只出提示词、不出图**，不入册、不占参考图槽**）
 
-总控会按管线自动跑完：**素材来源（〇·1）→ 决策（情境锚点）→ 剧本 → 资产 → 调度（站位/权力几何/节拍）→ 分镜 + 故事板图（打戏自动判档）→ 投喂封装 → 质检（P14 一跑到底：投喂层闸门 ＋ C 系机检 ＋ 契约核销，同一判据不重复查）→ Markdown 制作目录（**选 C 时另附一份《预演故事板》md · 只出提示词不出图**）**，中途按需向你确认锁与关键节点，**一次对话交付成品**。
+总控会按管线自动跑完：**素材来源（〇·1）→ 决策（情境锚点）→ 剧本 → 资产 → 调度（站位/权力几何/节拍）→ 分镜 + 故事板图（打戏自动判档）→ 投喂封装 → 质检（P14 一跑到底：投喂层闸门 ＋ C 系机检 ＋ 契约核销，同一判据不重复查）→ Markdown 制作目录（**选 B 时另附一份《预演故事板》md · 只出提示词不出图**）**，中途按需向你确认锁与关键节点，**一次对话交付成品**。
 
 **⛔ 用户不需要知道、也不需要手动调用任何子技能。** 下列 10 个子技能（sd-decision-engine / sd-recon-engine / sd-script-engine / sd-asset-engine / sd-storyboard-engine / sd-combat-engine / sd-xuanhuan-engine / sd-real-engine / sd-feed-engine / sd-qc-engine）是**总控的内部专业分工**——拆开只是为了让每块领域规则独立、清晰、互不污染（也让"只要打戏模块"或"只要音乐模块"的人能单独拿走那个包）。**全流程用户：只说需求，其余交给总控。** 子技能既不会要求你手动切换，也不会额外增加操作步骤。
 
@@ -103,7 +103,7 @@
 ### 交付默认规约（已取消 C 交付形态前置锁）
 
 - 分集任务按 `references/asset-delivery-modes.md` 的「全剧资产库与分集制作」交付。P2 用 `02_素材接线单.md`，P2.5 存入项目级 `素材资产/`，P4 独立保存 `04_分镜投喂提示词.md`，禁写内部视频副本。P4 执行投喂质检与交付契约核销，出图须由用户明确指定。
-- **故事板按第8项分别交付**。P3 逐段产出 CLEAN_GRID，连续动作切点另出三格衔接板，按 8.1 交付并按 8.2 关联。技术标注版仅选 D 时附。P4.5 仅选 C 时附独立 `故事板/预演故事板.md`，只出黑白预演提示词。C、D 不进视频，均不影响 CT4-SBD。
+- **故事板按第8项分别交付**。P3 逐段产出 CLEAN_GRID，按 8.1 交付，8.2 仅关联 CLEAN_GRID。技术标注版仅选 C 时附。P4.5 仅选 B 时附独立 `故事板/预演故事板.md`，只出黑白预演提示词。B、C 不进视频，均不影响 CT4-SBD。
 
 #### C·补 · 交付目录与正文边界（★ 实战回写 · 硬门）
 
@@ -476,10 +476,10 @@ L3 · 交付层   sd-feed-engine（投喂 A/B/C 模式 + 投喂层闸门）· sd
 | **P0B** 决策 | 分镜前 | `sd-decision-engine/SKILL.md` + `context-mapping.md` + `emotion-anchor-table.md` + `forbidden-zone-whitelist.md`（★构图雷区 A/B 双态白名单） | 情绪锚点表（情境 ID + 80/15/5 锁定机位组合 + 构图雷区 A/B 清单） |
 | **P1** 剧本 | 素材来源锁定后（③④ 须先出情报卡） | `sd-script-engine/SKILL.md` + `six-stage-pipeline.md` + **`dialogue-naturalization.md`（台词拟人化引擎：称呼表 / 书面→口语对照 / 撒碎屑四法 / 认症表 / 阶段⑤ 过站）+ 总控 `dialogue-doctor-7d.md`（台词七维诊断 · 定稿前体检）**——前者管「怎么写」、后者管「哪里不对」，缺任一即台词必机械；按需 `roundtable-review.md`；输入是成型外部剧本时先读 `external-script-polish.md` | 可追溯分集剧本 + 无爽点捧杀；外来剧本另出 `POLISHED_SCRIPT.md` + `POLISH_CONFIRM_CARD.md` + `POLISH_FINDINGS.md` |
 | **P2** 资产 | 剧本就绪后 | `sd-asset-engine/SKILL.md` + 必读 `sd-asset-engine/references/scene-grid-template.md`（九宫格）· `character-portrait-templates.md`（立绘）· `prop-template.md`（道具）+ 总控 `asset-spatial-ledger.md` §四（场景出图分工 + 空间事实五件事含**年代锚 ERA_ANCHOR**）+ 剧本层《世界锚卡》《人物锚卡》随 HANDOFF 交接 + `asset-delivery-modes.md` | 按形态产出（M0 外观档案复述块 / **M1 出图提示词 + 图号 + 接线单** / M2 分批锁定）；三清单；每场景坐标系与 SET_STATE 状态变体；每角色年龄锚+体型锚+身份外观（C26c/C26d）；**五宫格提示词须含 8 字段**（内容分配/锁定模式/摄影机矩阵/摄影机参数/光照曝光/标注要求/画面纯净/风格分支）；**场景母版与九宫格两类都出、互不替代**；写完必跑 `check_asset_blocks.py` FAIL 清零 |
-| **P3** 分镜 | 资产锁定后 | **⓪ ★表演环：总控 `references/acting-direction.md`**（不读＝表演层未启动）；**① 调度环** 总控 `blocking-direction.md`（先建坐标系→摆位→节拍闭环→权力几何→道具账→定镜头策略）；**② 分镜环** `sd-storyboard-engine/SKILL.md` + `short-drama-camera-system.md` + `shot-economy-and-acting.md` + `scene-space-adaptation.md` + `segment-linkage.md`；**③ 图形化环** `storyboard-sheet-template.md`（★故事板图 + SHOT_TEXT 卡）+ `plot-deduction-grid.md`（★剧情分镜格 · **条件必出**）；**④ 穿帮防治环** 总控 `blooper-prevention-playbook.md`（C35/C36/C37 权威 · 写画面主体/站位声明/禁止项前必读）；**打戏按档全量读本档核心库，禁只读引擎 SKILL.md 与招式库**——R1 `sd-real-engine`：`r1-combat-core.md` + `kinetic-chain-11.md`〔11 环动力链〕+ `defense-evasion-rules.md`〔防守三态〕+ `impact-physics.md`〔受击物理〕+ `camera-action-specs.md` + `render-adapters.md`；R3 `sd-xuanhuan-engine`（**xuanhuan-combat-director V2.6.0 Ultimate 全量 9 份库强制必读**）：`core-combat-laws.md` + `camera-specs-15modes.md` + `close-quarters-engine.md` + `xuanhuan-elements-vfx.md` + `grand-scale-domains.md` + `arsenal-moves-library.md` + `arsenal-parameter-library.md` + `character-scene-presets.md` + `epic-battlefield-protocols.md`；R2 `sd-combat-engine`：`combat-iron-laws.md` + `combat-construction.md` + `eight-sentence-masters.md` + `combat-rhythm-and-load-guardrails.md` + `impact-frame-and-banlist.md` + `vfx-rendering-mandate.md`；其余按需查各引擎 SKILL.md | 《角色表演档案》（每主要角色一份 · 五支柱 + Voice 声线锁）+ 逐场节拍表 + 文字平面图与站位声明 + 分镜稿 + 故事板图提示词（CLEAN_GRID、连续动作衔接板）+ 剧情分镜格/豁免理由 + 群像声明；写进 **P3 图形化交付清单**，**禁静默跳过** |
+| **P3** 分镜 | 资产锁定后 | **⓪ ★表演环：总控 `references/acting-direction.md`**（不读＝表演层未启动）；**① 调度环** 总控 `blocking-direction.md`（先建坐标系→摆位→节拍闭环→权力几何→道具账→定镜头策略）；**② 分镜环** `sd-storyboard-engine/SKILL.md` + `short-drama-camera-system.md` + `shot-economy-and-acting.md` + `scene-space-adaptation.md` + `segment-linkage.md`；**③ 图形化环** `storyboard-sheet-template.md`（★故事板图 + SHOT_TEXT 卡）+ `plot-deduction-grid.md`（★剧情分镜格 · **条件必出**）；**④ 穿帮防治环** 总控 `blooper-prevention-playbook.md`（C35/C36/C37 权威 · 写画面主体/站位声明/禁止项前必读）；**打戏按档全量读本档核心库，禁只读引擎 SKILL.md 与招式库**——R1 `sd-real-engine`：`r1-combat-core.md` + `kinetic-chain-11.md`〔11 环动力链〕+ `defense-evasion-rules.md`〔防守三态〕+ `impact-physics.md`〔受击物理〕+ `camera-action-specs.md` + `render-adapters.md`；R3 `sd-xuanhuan-engine`（**xuanhuan-combat-director V2.6.0 Ultimate 全量 9 份库强制必读**）：`core-combat-laws.md` + `camera-specs-15modes.md` + `close-quarters-engine.md` + `xuanhuan-elements-vfx.md` + `grand-scale-domains.md` + `arsenal-moves-library.md` + `arsenal-parameter-library.md` + `character-scene-presets.md` + `epic-battlefield-protocols.md`；R2 `sd-combat-engine`：`combat-iron-laws.md` + `combat-construction.md` + `eight-sentence-masters.md` + `combat-rhythm-and-load-guardrails.md` + `impact-frame-and-banlist.md` + `vfx-rendering-mandate.md`；其余按需查各引擎 SKILL.md | 《角色表演档案》（每主要角色一份 · 五支柱 + Voice 声线锁）+ 逐场节拍表 + 文字平面图与站位声明 + 分镜稿 + 故事板图提示词（CLEAN_GRID）+ 剧情分镜格/豁免理由 + 群像声明；写进 **P3 图形化交付清单**，**禁静默跳过** |
 | **P4** 投喂 | 分镜定稿后 | `sd-feed-engine/SKILL.md` + `feed-mode-and-gates.md`（投喂层闸门 · 含与 C 系的分工表）+ `asset-mapping-and-rules.md` + 总控 `model-adapters.md` §5（七段式唯一权威）+ `segment-splicing.md`（D 锁）+ `prompt-feeding-checklist.md`（§〇·补 8 项）+ `blooper-prevention-playbook.md`（投喂镜行穿帮面） | 七段式投喂稿 + 投喂层闸门与 C 系机检**合并报告**（一次 `gate_check.py` 出）+ 台词完整性对照记录 |
 | **P5** 质检 | 投喂稿完成后 | `sd-qc-engine/SKILL.md` + `machine-check-manual.md` + `continuity-ledger.md` + 总控 `asset-delivery-modes.md`（按形态改判一致性门）+ 跑 `validate_prompt.py`（**多段稿一律加 `--by-segment`**）+ `check_asset_blocks.py` | 连续性台账（含素材形态字段）+ 机检报告（FAIL 清零）；M0/M1 一致性门改判为「与文字档案一致」，**禁称图像级核验** |
-| **可选预演**（P4.5 · CT5-P45） | 选 C 时在 P4 交付后 | `sd-storyboard-engine/references/p45-previs-storyboard.md`（★唯一权威） | `故事板/预演故事板.md` 独立文件：一段一节 = 「本段要验什么」+ 故事板提示词 + 「看图先看这三点」；**⛔ 只出提示词、不出图**，不入册、不占槽；交付清单须列「预演故事板：段n~段m ✅ / ⛔未附（理由）」；与 P3 故事板图（生产资料）**禁互相替代** |
+| **可选预演**（P4.5 · CT5-P45） | 选 B 时在 P4 交付后 | `sd-storyboard-engine/references/p45-previs-storyboard.md`（★唯一权威） | `故事板/预演故事板.md` 独立文件：一段一节 = 「本段要验什么」+ 故事板提示词 + 「看图先看这三点」；**⛔ 只出提示词、不出图**，不入册、不占槽；交付清单须列「预演故事板：段n~段m ✅ / ⛔未附（理由）」；与 P3 故事板图（生产资料）**禁互相替代** |
 
 **自检动作（AI 助手在每阶段开始时执行 · 含【外挂激活回执头】硬门）**：在内部确认「本阶段必读文件已读」，再开始产出。**上下文不足以全文读取时，必须至少读取该文件的模板/字段结构部分**——模板字段是硬约束，不可用印象替代。
 
@@ -505,7 +505,7 @@ L3 · 交付层   sd-feed-engine（投喂 A/B/C 模式 + 投喂层闸门）· sd
 | **★ 群像行为层** | 调度环标 `群像：A/B` / 用户反馈「背景人呆滞·不动·没反应·像僵尸」/ 公共空间多人同框（教室·食堂·闹市·朝堂·客栈） | `references/crowd-behavior-direction.md` —— 唯一权威：三层闸门（A/B/C 开关 → R/P/S 三型 → C40 条件动检）+ 停顿-恢复曲线 + 投喂层三槽位。**C 类段（密闭双人/打戏/纯特写）不读**，只写 `除 @XX 外无其他人物` |
 | `references/color-card-and-image-models.md` | **仅限**用户选用唯美 2.5D/3D CG 画风时按需读取（与选四格还是八格无关；**真人实拍/写实风严禁读取**） |
 | `references/duration-and-pacing-law.md` | P3 分镜拆段裁定三档弹性段长、防止硬凑 30 秒空镜时读取 |
-| `references/cross-segment-spatial-handoff.md` | 多段任务编写【站位声明】末行 G8 跨段空间交接卡（C83~C85）时读取 |
+| `references/cross-segment-spatial-handoff.md` | 多段任务在档案核对 G8 跨段空间交接卡（C83~C85）时读取 |
 | `sd-script-engine/references/shootability-and-pacing-v51.md` | P1 剧本开发/优化时检查视听可拍性 E37~E40、极速进场与路径消歧时读取 |
 | **★ 表演层** | P1 写《角色表演档案》/ P3 每场写节拍表 | `references/acting-direction.md` —— 不读＝表演层不启动（人物变成"一副面孔念台词"） |
 | **表情层** | 特写 / 微表情 / 情绪关键拍 / 表情易崩镜头 | `references/facs-micro-expression.md`（★权威）+ 按需 `references/facs-au-dictionary.md` / `references/facs-emotion-recipes.md`；文戏情绪递进另加 `references/wenxi-micro-expression.md` |
@@ -516,7 +516,7 @@ L3 · 交付层   sd-feed-engine（投喂 A/B/C 模式 + 投喂层闸门）· sd
 | **P3 / P4** | 有 OS（内心独白）或 VO（旁白） | `references/vo-os-weaving.md` |
 | **P4** | 台词字数 / 语速自检 | `references/dialogue-speed-check.md` |
 | **P4** | 多段时长预算 / 三层解耦核查 | `references/seedance-render-engine.md` |
-| **P4.5 / 可选预演** | 第8项未选 C 时免交，选 C 后按 CT5-P45 核销 | `sd-storyboard-engine/references/p45-previs-storyboard.md`（只出提示词不出图，独立 md，不入册不占槽） |
+| **P4.5 / 可选预演** | 第8项未选 B 时免交，选 B 后按 CT5-P45 核销 | `sd-storyboard-engine/references/p45-previs-storyboard.md`（只出提示词不出图，独立 md，不入册不占槽） |
 | **P5** | P0/P1/P2 三级质检门禁 | `references/quality-gate-review.md` |
 | **P5 / 复盘** | 用户拿成片来拉片复盘（ffmpeg 抽帧逐格对稿）/ 成片穿帮要求归因到稿 | `references/wenxi-wuxi-storyboard-logic.md` | P3 分镜设计 / P4 投喂封装（文武三轨时钟、反派禁站桩、破障独立成镜、群像四步调度与动态运镜） | 必读（全题材通用） |
 | `references/blooper-prevention-playbook.md`（★权威 · §九 拉片-改稿闭环六步 + §一~§八 归因对照；**根因必须归到「稿子哪句没写死」，不接受「模型问题」**；改稿走三明治序：画面主体→站位声明→禁止项） |
@@ -537,6 +537,7 @@ L3 · 交付层   sd-feed-engine（投喂 A/B/C 模式 + 投喂层闸门）· sd
 | **子技能 · P3 R2 按需** | 具名招式库 / 法术体系 / 终极法阵库 / 角色场景预设 / 27 标杆案例句法语料 / 双引擎适配 / 战场速查卡 | `sd-combat-engine/references/moves-library.md` / `sd-combat-engine/references/spell-system.md` / `sd-combat-engine/references/ultimate-array-library.md` / `sd-combat-engine/references/presets-library.md` / `sd-combat-engine/references/syntax-corpus.md` / `sd-combat-engine/references/seedance-dual-engine.md` / `sd-combat-engine/references/combat-cheatsheet.md` |
 | **子技能 · P4 投喂扩展** | 工程语言清洗 / 多段连续性策略 | `sd-feed-engine/references/engineering-language-cleanup.md` / `sd-feed-engine/references/segment-continuity-strategy.md` |
 | **子技能 · P5 质检扩展** | 剪辑转场与分段门 / 声音设计模板 / 后期音乐与 BGM Cue Sheet / 规则分类与放行裁决 / 阶段验收总表 | `sd-qc-engine/references/editing-transition-gate.md` / `sd-qc-engine/references/sound-design-template.md` / `sd-qc-engine/references/post-music-sound-design.md` / `sd-qc-engine/references/rule-taxonomy-and-verdict.md` / `sd-qc-engine/references/stage-acceptance-table.md` |
+| **逐镜机位与投影** | P2 区分规划图，P3 建机位档案，P4 逐镜继承，P5 实图核对与局部编辑。 | `camera-projection.md` |
 | **子技能 · 文戏超自然事件** | P1 审读异常因果、P2 定形、P3 逐镜设计、P4 继承、P5 验收。普通文戏跳过，实际交手另读 R3。 | `sd-xuanhuan-engine/references/noncombat-vfx.md` |
 | **子技能 · P3 其余** | R1 其余 / R3 其余 / R2 其余 | `sd-real-engine/references/r1-combat-core.md` / `sd-real-engine/references/kinetic-chain-11.md` / `sd-real-engine/references/defense-evasion-rules.md` / `sd-real-engine/references/impact-physics.md` / `sd-real-engine/references/camera-action-specs.md` / `sd-real-engine/references/render-adapters.md`；`sd-xuanhuan-engine/references/core-combat-laws.md` / `sd-xuanhuan-engine/references/camera-specs-15modes.md` / `sd-xuanhuan-engine/references/xuanhuan-elements-vfx.md` / `sd-xuanhuan-engine/references/grand-scale-domains.md`；`sd-combat-engine/references/combat-iron-laws.md` / `sd-combat-engine/references/combat-construction.md` / `sd-combat-engine/references/eight-sentence-masters.md` / `sd-combat-engine/references/vfx-rendering-mandate.md` / `sd-combat-engine/references/impact-frame-and-banlist.md` / `sd-combat-engine/references/combat-rhythm-and-load-guardrails.md` |
 | `spatial-blocking-ironlaws.md` | P2.5/P3 调度与文戏分镜（多区块/多人/轴线/视线） | 动态机位四重推导法、背景斜切墙角透视、镜头×视线二元统一模型（左右脸解剖一致）与三区块背景互斥 |
@@ -555,7 +556,7 @@ L3 · 交付层   sd-feed-engine（投喂 A/B/C 模式 + 投喂层闸门）· sd
 | **场面调度**：人物怎么站怎么走、权力关系、群戏组织、一镜到底还是切镜、**站位老是对不上** | **总控 `references/blocking-direction.md`** | 本域权威在总控；「怎么写进投喂词」仍归 `asset-spatial-ledger.md` §三 + `model-adapters.md` §5.0 |
 | 文戏/日常戏文字分镜、机位设计、表演指导、镜头衔接、运镜衔接 | **sd-storyboard-engine**（L2） | 短剧视感机位权威在子技能；投喂封装走 sd-feed-engine |
 | **故事板**：故事板图、分镜图、面板链、关键帧计划；**SHOT_TEXT 卡**：线稿卡、预演卡、走位平面图 | **sd-storyboard-engine**（L2 · 产出） | **唯一权威 = `storyboard-sheet-template.md`**；与五宫格场景图（纯场景无人）**不得互替** |
-| **预演故事板**（P4.5 · 仅选 C 时交付）：附个预演故事板、先看看这段戏长什么样、给甲方看 | **sd-storyboard-engine**（L2 · 交付附件） | **唯一权威 = `p45-previs-storyboard.md`**；⛔ 只出提示词不出图；产物 = 独立 md，不入册不占槽。**它是沟通资料，P3 故事板图是生产资料，禁互相替代** |
+| **预演故事板**（P4.5 · 仅选 B 时交付）：附个预演故事板、先看看这段戏长什么样、给甲方看 | **sd-storyboard-engine**（L2 · 交付附件） | **唯一权威 = `p45-previs-storyboard.md`**；⛔ 只出提示词不出图；产物 = 独立 md，不入册不占槽。**它是沟通资料，P3 故事板图是生产资料，禁互相替代** |
 | 打戏/武打/战斗场面/大招（通用·武侠物理）、摄影机行为锁、战场群战 | **sd-combat-engine**（L2） | 八类自然句与铁律体系权威在子技能；**R1~R3 定档表与大招终结技体系权威在 `tier-and-finisher-system.md`** |
 | 玄幻打斗/仙侠斗法/法术对轰/万剑归宗/剑阵/法相/神魔大战 | **sd-xuanhuan-engine**（L2） | **R3 完整规则库权威在子技能**（总控轻量速查入口已删除） |
 | 真人打斗/写实格斗/警匪追逐/悬疑暗杀/喜剧打斗/多人战斗 | **sd-real-engine**（L2） | **R1 完整规则库权威在子技能**（总控 R1 references 已删除） |

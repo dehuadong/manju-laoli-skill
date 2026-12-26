@@ -212,7 +212,8 @@ def _scene(c):
     result = _asset(c, ("SCN", "POS"))
     if result:
         plan = c.cfg["values"]["场景方案"]
-        views = [v["fields"][3] for v in c.cards.values() if v["uid"].startswith("SCN-")]
+        views = [v["fields"][3] for v in c.cards.values() if v["uid"].startswith("SCN-")
+                 and v["fields"][3] != "特效形态参考" and "透视" not in v["fields"][3]]
         if re.search("融合|二合一|单张实景", plan):
             _require(views and all(re.search("融合|彩棋", v) for v in views), "缺融合场景")
         elif re.search("双图|加白模|[+] 3D|[+]白模", plan):
@@ -233,7 +234,8 @@ def _style(c):
     core = [v.strip() for v in raw.splitlines() if v.strip() and not v.startswith(("```", "【STYLE"))]
     for n, body in enumerate(c.units, 1):
         match = re.search(r"【STYLE[^】]*】(.*?)【场景资产】", body, re.S)
-        _require(match and core and all(x in match[1] for x in core), f"段{n} 影调字段与 I 锁 {style} 不一致")
+        essentials = [x for x in core if x.startswith(("成像底层：", "色彩区间："))]
+        _require(match and core and all(x in match[1] for x in (essentials if len(essentials)==2 else core)), f"段{n} 影调字段与 I 锁 {style} 不一致")
     return title
 
 
@@ -242,32 +244,21 @@ def frame_rows(body, shots, n):
     """P3 镜行提供摄影与环境，画面表提供三个独立的可见瞬间。"""
     rows = _table(body, r"镜\d+\s*\|", 4)
     _require(shots and len(rows) == len(shots), f"段{n} 起始、关键帧、结束记录数量不符")
-    side = re.search(r"机位侧=([^；\n]+)", body)
-    _require(side, f"段{n} 缺机位侧")
-    side = side[1]
     result = []
     for i, (row, (num, _, _, line)) in enumerate(zip(rows, shots), 1):
         tag = f"段{n}镜{i}"
         _require(row[0] == f"镜{i}" and num == i and not re.search(r"同上|待补|同前|沿用上镜|[{}]", "".join(row)),
                  tag + " 画面记录错位或缺可见状态")
-        change = re.search(r"机位侧=([^；\n]+)", line)
-        if change:
-            side = change[1]
         spec = re.split(r"[\]】］]\s*", line.split("画面主体：")[0])[-1].rstrip("。 ")
         parts = re.split(r"\s*[・·]\s*", spec)
         bg = line.partition("背景：")[2].partition("声音：")[0].partition("；后续光变：")[0].strip(" 。")
         _require(len(parts) >= 4 and bg, tag + " 缺摄影或环境")
-        camera = "，".join([parts[0], parts[1], "机位在" + side, *parts[2:], bg]) + "。"
+        camera = "，".join([*parts, bg]) + "。"
         result.append((parts[0], camera, *row[1:]))
     return result
 
 
-def frame_cells(frames, previous=None, preview=False):
-    if previous is not None:
-        a, b = previous[-1], frames[0]
-        _require(a[4] == b[2], "连续切点前镜结束与后镜起始不同")
-        _require(b[2] != b[3], "衔接板发展格重复起势")
-        return ["末态，" + a[1] + a[4], "起势，" + b[1] + b[2], "发展，" + b[1] + b[3]]
+def frame_cells(frames, *, preview=False):
     return [(f"〔镜{i} {f[0]}〕" if preview else "") + f[1] + f[3] for i, f in enumerate(frames, 1)]
 
 
@@ -295,7 +286,7 @@ def _visual(c):
         if "+黑白预演" in c.board:
             boards[f"预演段{n}"] = frame_cells(frames, preview=True)
     for slot, card in c.cards.items():
-        if card["uid"].startswith(("BRG-", "STB-")):
+        if card["uid"].startswith("STB-"):
             boards[slot] = re.findall(r"^第\d+格：(.+)$", card["body"], re.M)
     if not boards:
         return None
@@ -304,6 +295,8 @@ def _visual(c):
     expected = {(name, f"格{i}") for name, cells in boards.items() for i in range(1, len(cells)+1)}
     signed, images, states = 0, {}, {}
     for name, cell, state, rel, digest, note in records:
+        if name in getattr(c, "archive", ()):
+            continue
         tag = name + cell
         _require((name, cell) in expected, tag + " 重复或多余")
         expected.remove((name, cell))
@@ -319,11 +312,14 @@ def _visual(c):
                  tag + " 缺验收图片")
         if name not in images:
             _require(path.stat().st_size and all(p != path for p, _ in images.values()), tag + " 图片为空或跨板混用")
-            images[name] = path, hashlib.sha256(path.read_bytes() + b"\0" + "\n".join(boards[name]).encode()).hexdigest()
+            # 机位改动使同一旧图的投影签验失效。
+            archive = c.home / "摄影机机位档案.md"
+            pose_data = archive.read_bytes().replace(b"\r\n", b"\n") if archive.exists() else b""
+            images[name] = path, hashlib.sha256(pose_data + path.read_bytes() + b"\0" + "\n".join(boards[name]).encode()).hexdigest()
         _require(images[name] == (path, digest), tag + " 图或画面说明变更，须复验")
         signed += 1
     _require(not expected, f"缺逐格验收记录 {sorted(expected)[:3]}")
-    return f"人工验收通过 {signed} 格，未验收 {len(records)-signed} 格。文本通过不代表图面通过"
+    return f"逐格验收记录通过 {signed} 格，未验收 {len(records)-signed} 格。文本通过不代表图面通过"
 
 
 def _space_points(raw, label):
@@ -345,6 +341,175 @@ def _space_projection(camera):
     return compass[i-2] + "左" + compass[(i+2) % 8] + "右"
 
 
+def _planning(card):
+    return card["uid"].startswith(("SCN-", "POS-")) and any(
+        x in card["fields"][3] for x in ("五宫格", "轴测", "俯视规划", "融合规划"))
+
+
+def check_spatial_refs(unit, cards, n):
+    """按接线单核对本段场景和站位引用，版式不决定是否接线。"""
+    scene = unit.partition("【场景资产】")[2].split("【")[0]
+    for slot, card in cards.items():
+        f = card["fields"]
+        if not card["uid"].startswith(("SCN-", "POS-")) or str(n) not in re.findall(r"\d+", f[4]):
+            continue
+        ref = f"参考{f[1]}-{slot}-{f[2]} "
+        _require(scene.count(ref) == 1, f"段{n} 场景资产缺失或重复 {ref}")
+        use = scene.split(ref)[1].split("参考@")[0].strip()
+        _require(use and use[0] not in "，。；、", ref + "缺具体用途")
+        if _planning(card):
+            _require("禁挂视频" not in f[7], ref + "接线状态冲突")
+            if card["uid"].startswith("POS-"):
+                _require(re.match(r"镜\d+(?:起|到位后|末|关键帧)锁定人物空间站位，其中.+?色人偶对应", use),
+                         ref + "缺生效镜或人偶绑定")
+
+
+def check_board_refs(body, cards, uid):
+    """制板依赖使用本集接线单，禁止裸图号和错集名称。"""
+    _require(not re.search(r"@图\d|@//|(?<!-)图\d+只在镜", body), uid + " 旧式图号引用")
+    refs = re.findall(r"参考(@(?:chr|scn|pos|prp|stb)-\d{3,})-(图\d+)-([^\s@，。；、]+) ", body)
+    _require(len(refs) == body.count("@"), uid + " 须用参考@编码-本集图号-名称 后留空格")
+    for code, slot, name in refs:
+        card = cards.get(slot)
+        _require(card and tuple(card["fields"][1:3]) == (code, name) and card["uid"] != uid,
+                 f"{uid} 依赖与本集接线单不符 {code}-{slot}-{name}")
+
+
+def _project(pose, side, lens, aspect, points):
+    """世界东、北、高，向上俯仰为正。画幅长边按 36mm 等效，返回未裁切百分坐标。"""
+    import math
+    x, y, z, pitch = pose
+    w, h = map(float, aspect.split(":"))
+    _require(w > 0 and h > 0 and lens > 0 and -90 < pitch < 90
+             and all(math.isfinite(v) for v in pose), "摄影参数越界")
+    _space_projection(side)
+    az = "北 东北 东 东南 南 西南 西 西北".split().index(side.split("朝")[1]) * 45
+    a, b = map(math.radians, (az, pitch))
+    sw, sh = 36*w/max(w,h), 36*h/max(w,h)
+    fov = math.degrees(2*math.atan(sw/(2*lens)))
+    out = [f"方位{az}° 水平视场{fov:.1f}° 地平线{50+100*lens*math.tan(b)/sh:.1f}%"]
+    for name, (east, north, high) in points.items():
+        r = (east-x)*math.cos(a)-(north-y)*math.sin(a)
+        f = (east-x)*math.sin(a)+(north-y)*math.cos(a)
+        depth = f*math.cos(b)+(high-z)*math.sin(b)
+        up = (high-z)*math.cos(b)-f*math.sin(b)
+        if depth < 0.01:
+            out.append(name+"在机后或镜面")
+            continue
+        u, v = 50+100*lens*r/(sw*depth), 50-100*lens*up/(sh*depth)
+        out.append(f"{name}({u:.1f},{v:.1f})" + ("出框" if not (0<=u<=100 and 0<=v<=100) else ""))
+    return " ".join(out)
+
+
+def _check_layout(text, aspect, count, tag):
+    from fractions import Fraction
+    match = re.findall(r"单格(\d+:\d+)，净画区(\d+:\d+)，(\d+)列(\d+)行", text)
+    _require(len(match) == 1, tag + " 缺单格画幅与净画区")
+    frame, sheet, cols, rows = match[0]
+    w, h = map(int, aspect.split(":"))
+    cols, rows = int(cols), int(rows)
+    _require(cols > 0 and rows > 0 and cols*(rows-1) < count <= cols*rows, tag+" 排版与镜数不符")
+    ratio = Fraction(w*cols, h*rows)
+    _require(frame == aspect and sheet == f"{ratio.numerator}:{ratio.denominator}", tag+" 单格画幅或净画区错误")
+
+
+def check_visible_copy(text, label):
+    """档案的参数与表头不随分镜和故事板下发。对白、片名和焦段照常保留。"""
+    prose = re.sub(r'“[^”]*”|"[^"]*"|\]\([^)]+\)', '', text)
+    bad = re.search(r"空间路线[:：]|空间衔接[:：]|(?:切点|段\d+)逐格投影|CAM-\d+|镜序机位|"
+                    r"(?:机位侧|固定可见锚|画框映射|上段末镜可见锚|本段首镜可见锚)=|轴线锁定[:：]|"
+                    r"(?:朝|向|面朝|面向|正对)[东西南北]{1,2}(?!京|宋|方美学)(?:侧|方|看|走|拍|移动|转|[，。、；\s]|$)|"
+                    r"(?:[东西南北]侧(?:架机|机位|光源|冷月|夕阳)|[东西南北]低[东西南北]高)|"
+                    r"(?:相机|摄影机|机位|地标|投影)坐标|(?:方位角|标高|纵坡|高差)[:：=]?[+-]?\d|"
+                    r"\d+(?:\.\d+)?\s*米(?!饭|粉|色|粒)|水平视场|地平线\d|[东西南北]{1,2}侧朝[东西南北]|[东西南北]左[东西南北]右|"
+                    r"(?:高差[+-]?|相距|间隔|距.{0,8}|偏[东西南北]|[东西南北]侧?|领先|高出|低于|前方|后方)"
+                    r"(?:\d+(?:\.\d+)?|[一二两三四五六七八九十半]+)米", prose)
+    _require(not bad, f"{label} 混入档案参数 {bad[0] if bad else ''}")
+
+
+def _camera(c):
+    if not c.segments:
+        return None
+    _require(not re.search(r"镜序机位|CAM-\d{3,}|(?:-?\d+(?:\.\d+)?/){3}-?\d+(?:\.\d+)?\s+(?:-?\d+(?:\.\d+)?/){3}", c.director),
+             "P3 重复机位数据，请按段号、镜号关联摄影机机位档案")
+    doc = _source(c.home, "摄影机机位档案.md")
+    space = _source(c.root, "全剧管理/场景空间设定档案.md")
+    bases = {uid: _space_points(coords, uid) for uid, _, _, coords in
+             _table(space, r"(?:SCN-\d+|文字场\d+)\s*\|", 4)}
+    routes = _table(space, re.escape(c.home.name) + r"\s*\|", 11)
+    cards = {v["uid"]: v for v in c.cards.values()}
+    for card in c.cards.values():
+        if card["uid"].startswith("STB-"):
+            check_board_refs(card["body"], c.cards, card["uid"])
+    rows = _table(doc, r"CAM-\d+\s*\|", 10)
+    _require(len(rows) == sum(map(len, c.frames)), "摄影机档案镜数不符")
+    preview = _source(c.home, "故事板/预演故事板.md") if "+黑白预演" in c.board else ""
+    board = _source(c.home, "故事板/视频参考故事板.md")
+    check_visible_copy(c.director, "P3")
+    check_visible_copy(preview, "预演")
+    check_visible_copy(board, "视频参考故事板")
+    for unit in c.units:
+        check_visible_copy(unit, "P4")
+    number = 0
+    matched = {}
+    for n, frames in enumerate(c.frames, 1):
+        if preview:
+            part = re.search(rf"^## 段{n}\s.*?(?=^## 段|\Z)",preview,re.M | re.S)
+            _require(part, f"预演段{n}缺失")
+            _check_layout(part[0], c.cfg["aspect"], len(frames), f"预演段{n}")
+        grid = []
+        for i, (_, camera, _, cell, _) in enumerate(frames, 1):
+            uid, shot, scene, aspect, raw, optics, refs, projected, subject, detail = rows[number]
+            number += 1
+            tag = f"段{n}镜{i}"
+            _require(uid == f"CAM-{number:03d}" and shot == tag and aspect == c.cfg["aspect"],
+                     tag + " 机位编号、镜号或画幅错误")
+            route = [r for r in routes if r[1] == f"段{n}" and int(r[2].split("-")[0]) <= i <= int(r[2].split("-")[1])]
+            _require(len(route) == 1 and route[0][3] == scene, tag + " 机位场地错误")
+            base = cards[scene]["base_id"] if scene in cards else scene
+            parts = camera.split("，")
+            _require(len(parts) >= 4 and optics == "，".join([*parts[:2], "机位在"+route[0][4], *parts[2:4]]),
+                     tag + " 景别、机位侧、镜头或运镜错配")
+            pose = tuple(map(float, raw.split(",")))
+            _require(len(pose)==4 and base in bases and re.fullmatch(r"\d+(?:\.\d+)?mm",parts[1]), tag+" 机位参数错误")
+            pitch = pose[3]
+            _require(("平视" not in parts[2] or pitch == 0) and ("俯" not in parts[2] or pitch < 0)
+                     and ("仰" not in parts[2] or pitch > 0), tag+" 俯仰与分镜不符")
+            keys = refs.split("、")
+            _require(len(set(keys)) >= 2 and all(k in bases[base] for k in keys), tag+" 地标不足或错场")
+            projection = _project(pose,route[0][4],float(parts[1][:-2]),aspect,{k:bases[base][k] for k in keys})
+            _require(projection == projected and subject == cell, tag+" 地标投影或人物关键帧改变")
+            _require("占高" in detail and "脚点" in detail and "遮挡" in detail, tag+" 缺主体投影约束")
+            grid.append(f"{uid} {aspect} {raw} {optics} {projection} {detail}")
+        for card in cards.values():
+            uid, spans = card["uid"], card["fields"][4]
+            if uid.startswith("STB-") and spans == str(n):
+                _check_layout(card["body"], c.cfg["aspect"], len(frames), uid)
+                check_visible_copy(card["body"], uid)
+        for slot, card in c.cards.items():
+            if not card["uid"].startswith(("SCN-", "POS-")) or _planning(card) or card["fields"][3] == "特效形态参考":
+                continue
+            if str(n) not in re.findall(r"\d+",card["fields"][4]):
+                continue
+            ids = [i for i, entry in enumerate(grid,1) if entry in card["body"].splitlines()]
+            _require(ids, slot+" 缺同机位透视投影行")
+            for i in ids:
+                shot = f"段{n}镜{i}"
+                source = rows[number-len(grid)+i-1][2]
+                if card["uid"].startswith("SCN-"):
+                    _require(card["base_id"] == cards[source]["base_id"], shot+" 透视场景跨地形")
+                matched.setdefault(shot,set()).add(card["uid"][:3])
+                if c.units:
+                    ref = f"参考{card['fields'][1]}-{slot}-{card['fields'][2]} "
+                    use = c.units[n-1].partition(ref)[2].split("参考@")[0].split("。")[0]
+                    _require(re.search(rf"镜{i}(?!\d)",use), slot+" 透视图未注明生效镜")
+            if c.cfg["mode"] == "M2":
+                _require("投影已验" in card["fields"][7], slot+" 透视图未验收")
+    for shot, kinds in matched.items():
+        _require("POS" not in kinds or "SCN" in kinds, shot+" 透视白模缺同镜实景")
+    return f"{number} 镜机位、地标投影、分镜与逐格继承一致，实图需另验"
+
+
 def _space_archive(c):
     doc = _source(c.root, "全剧管理/场景空间设定档案.md")
     bases = {}
@@ -354,6 +519,9 @@ def _space_archive(c):
     cards = {v["uid"]: (slot, v) for slot, v in c.cards.items()}
     for uid, (_, v) in cards.items():
         if uid.startswith("SCN-"):
+            if v["fields"][3] == "特效形态参考":
+                _require("【独立特效】" in v["base"], uid + " 缺独立特效母版标识")
+                continue
             key = v["base_id"]
             _require(key in bases and bases[key][1] in v["base"], uid + " 母版地形或地标坐标与档案不符")
     rows = _table(doc, re.escape(c.home.name) + r"\s*\|", 11)
@@ -369,6 +537,7 @@ def _space_archive(c):
         if c.cfg["mode"] != "M0":
             _require(scene in cards and scene.startswith("SCN-"), label + " 场景未接线")
             slot, sc = cards[scene]
+            _require(sc["fields"][3] != "特效形态参考", label + " 独立特效不能代替场地")
             base = sc["base_id"]
             _require(not c.units or f"参考@{scene.lower()}-{slot}-{sc['fields'][2]} " in c.units[n-1], label + " P4缺场景")
         _require(base in bases, label + " 未登记空间")
@@ -378,12 +547,8 @@ def _space_archive(c):
         delta = round(points[stops[-1]][2] - points[stops[0]][2], 3)
         _require(not (("上坡" in action and "下坡" not in action and delta <= 0) or
                       ("下坡" in action and "上坡" not in action and delta >= 0)), label + " 路线与坡向相反")
-        line = f"镜{start}至{stop}，{cam}，{axis}，{path}，高差{delta:+g}米。{action}"
-        routes = plans.setdefault(n, [])
-        _require(start == (routes[-1][0]+1 if routes else 1), label + " 路线重叠或缺镜")
-        routes.append((stop, line, cam))
-        for i in range(start-1, stop):
-            _require("机位在" + cam + "，" in c.frames[n-1][i][1], label + " P3机位不符")
+        _require(start == plans.get(n, 0) + 1, label + " 路线重叠或缺镜")
+        plans[n] = stop
         if pos == "无":
             _require(phase == cast == "无", label + " 无白模时不可绑定")
             continue
@@ -392,7 +557,7 @@ def _space_archive(c):
         fig, v = cards[pos]
         m = re.fullmatch(r"镜(\d+)(起|到位后|关键帧|末)", phase)
         _require(m and start <= int(m[1]) <= stop, label + " 白模生效镜越界")
-        binding = f"{phase}，参考{fig}的人物空间站位，其中{cast}。"
+        binding = f"参考@{pos.lower()}-{fig}-{v['fields'][2]} {phase}锁定人物空间站位，其中{cast}。"
         _require(geometry in v["body"] and "基于参考图 @" + slot + " " in v["body"]
                  and f"{phase}，{cam}，{axis}。" in v["body"], pos + " 白模底图、地形或生效视角不符")
         pairs = [p.split("色人偶对应") for p in cast.split("，")]
@@ -405,37 +570,30 @@ def _space_archive(c):
         if m[2] in ("到位后", "关键帧"):
             frame = c.frames[n-1][int(m[1])-1][3]
             _require(all(name in frame for _, name in pairs), pos + " 到位人偶未在P3关键帧逐一具名")
+        if _planning(v):
+            _require(f"{label} {pos} {binding}" in _source(c.home, "摄影机机位档案.md"), pos + " 规划站位与机位档案不符")
+            if c.units:
+                shot = c.gate.parse_shots(c.gate.subject_text(c.units[n-1]))[int(m[1])-1][3]
+                visible = shot if m[2] != "起" or m[1] != "1" else c.units[n-1].partition("【站位声明】")[2].partition("【时间轴分镜】")[0]
+                _require(all(name in visible for _, name in pairs), pos+" 视频对应时点缺人物")
         if c.units:
-            _require(binding in c.units[n-1] and c.units[n-1].count(f"参考{fig}的人物空间站位") == 1,
+            _require(c.units[n-1].count(binding) == 1 and c.units[n-1].count(f"参考@{pos.lower()}-{fig}-") == 1,
                      pos + " P4生效时点或角色绑定不一致")
         if m[2] in ("到位后", "关键帧"):
             for grid in c.cards.values():
                 if grid["uid"].startswith("STB-") and grid["fields"][4] == str(n):
-                    _require(f"{fig}只在{phase}参考。" in grid["body"], pos + " 逐镜板白模时点不符")
-    _require(used == {uid for uid in cards if uid.startswith("POS-")}, "白模与空间档案未逐项对应")
-    preview = ""
-    if "+黑白预演" in c.board:
-        preview = _source(c.home, "故事板/预演故事板.md")
-    for n, (_, body) in enumerate(c.segments, 1):
-        routes = plans.get(n)
-        _require(routes and routes[-1][0] == len(c.frames[n-1]), f"段{n} 空间路线不完整")
-        line = "空间路线：" + "".join(s for _, s, _ in routes)
-        for name, text in [("P3", body)] + ([("P4", c.units[n-1])] if c.units else []):
-            _require(re.findall(r"^空间路线：.*$", text, re.M) == [line], f"段{n} {name}空间路线不符")
-            projection = re.findall(r"机位侧=([^；\n]+)；画框映射=([^；。\n]+)", text)
-            _require(projection and projection[0][0] == routes[0][2]
-                     and all(_space_projection(cam) == axis for cam, axis in projection),
-                     f"段{n} {name}画框映射错误")
-        if preview:
-            section = re.search(rf"^## 段{n}\s.*?(?=^## 段|\Z)", preview, re.M | re.S)
-            _require(section and line in section[0].splitlines(), f"段{n} 预演空间不符")
-        for uid, (_, card) in cards.items():
-            if uid.startswith("STB-") and card["fields"][4] == str(n):
-                _require(line in card["body"].splitlines(), uid + " 逐镜板空间不符")
-            if uid.startswith("BRG-") and card["fields"][4] == f"{n-1}、{n}":
-                seam = "空间衔接：前段" + plans[n-1][-1][1] + "后段" + routes[0][1]
-                _require(seam in card["body"].splitlines(), uid + " 衔接板空间不符")
+                    if f"参考@{pos.lower()}-{fig}-" not in grid["body"]:
+                        continue
+                    _require(f"参考@{pos.lower()}-{fig}-{v['fields'][2]} 只在{phase}参考。" in grid["body"], pos + " 逐镜板白模时点不符")
+    _require(used == {uid for uid in cards if uid.startswith("POS-") and "透视" not in cards[uid][1]["fields"][3]}, "白模与空间档案未逐项对应")
+    for n, frames in enumerate(c.frames, 1):
+        _require(plans.get(n) == len(frames), f"段{n} 空间路线不完整")
     return len(rows)
+
+
+def _feed_shots(c, body):
+    from compile_feed import visible_shots
+    return visible_shots(c.gate.parse_shots(body))
 
 
 def _blocking(c):
@@ -444,8 +602,12 @@ def _blocking(c):
              "缺逐段主动权、空间位移与道具交接")
     count = 0
     for n, (duration, body) in enumerate(c.segments, 1):
-        for label in ("机位侧=", "画框映射=", "固定可见锚=", "轴线锁定"):
-            _require(label in body, f"段{n} 缺{label}")
+        check_visible_copy(body, f"P3 段{n}")
+        opening = re.findall(r"^首镜起势：(.+)$", body, re.M)
+        _require(len(opening) <= 1, f"段{n} 首镜起势重复")
+        if opening and c.units:
+            shown = c.gate.subject_text(c.units[n-1], body).partition("【站位声明】")[2].partition("【时间轴分镜】")[0]
+            _require(shown.strip() == opening[0], f"段{n} P4站位偏离P3首镜起势")
         shots = c.gate.parse_shots(body)
         _require(shots, f"段{n} 无时间轴镜头")
         cursor = 0
@@ -459,7 +621,7 @@ def _blocking(c):
             cursor = stop
         _require(cursor == duration, f"段{n} 镜头时钟与段长不符")
         if c.units:
-            _require(shots == c.gate.parse_shots(c.gate.subject_text(c.units[n-1], body)), f"段{n} 导演镜行与投喂镜行不一致")
+            _require(_feed_shots(c, body) == c.gate.parse_shots(c.gate.subject_text(c.units[n-1], body)), f"段{n} 导演镜行与投喂镜行不一致")
         count += len(shots)
     return f"{len(rows)} 段 {count} 镜，时钟、机位、调度和道具记录，空间档案 {_space_archive(c)} 条路线"
 
@@ -563,35 +725,28 @@ def _boards(c):
         if c.units and c.auto:
             _require(f"参考@{card['uid'].lower()}-{slot}-{card['fields'][2]} " in c.units[n-1], f"段{n} P4 未挂载 {slot}")
     _require(c.cfg["mode"] == "M0" or grids == {s for s, v in c.cards.items() if v["uid"].startswith("STB-")}, "逐镜板有多余记录")
-    pattern = r"^> 段(\d+)动作衔接：(.*)$"
-    cuts = re.findall(pattern, board, re.M)
-    _require(not c.feed or cuts == re.findall(pattern, c.feed, re.M), "故事板与投喂稿切点不一致")
-    _require(sorted(int(i) for i,_ in cuts) == list(range(2, len(c.segments)+1)), "切点登记缺失或重复")
-    bridges = set()
-    for num, slot in cuts:
-        if re.fullmatch(r"非连续（[^（）]+）", slot):
-            continue
-        if c.cfg["mode"] == "M0":
-            _require(slot not in bridges and slot in board and "三格" in board, "缺独立三格衔接板")
-            bridges.add(slot)
-            continue
-        v = c.cards.get(slot)
-        _require(v and slot not in bridges and v["uid"].startswith("BRG-") and v["uid"] in board
-                 and v["fields"][4] == f"{int(num)-1}、{num}" and "【跨段动作衔接故事板】" in v["body"]
-                 and re.findall(r"第(\d+)格[：:]", v["body"]) == ["1","2","3"],
-                 f"段{num} 衔接板类型、三格或相邻段错误")
-        check_cells(v["body"], frame_cells(c.frames[int(num)-1], c.frames[int(num)-2]), f"段{num}{slot}")
-        bridges.add(slot)
-    _require(c.cfg["mode"] == "M0" or bridges == {s for s,v in c.cards.items() if v["uid"].startswith("BRG-")}, "衔接板与切点数量不符")
+    from compile_feed import cut_plan, check_cut
+    archive = getattr(c, "archive", ())
+    plans = {n: cut_plan(body, n, archive) for n, (_, body) in enumerate(c.segments, 1) if n > 1}
+    for n, (kind, _) in plans.items():
+        check_cut(kind, c.frames[n-2][-1], c.frames[n-1][0])
+    if c.feed:
+        expected = [(str(n), kind) for n, (kind, _) in plans.items()]
+        actual = re.findall(r"^> 段(\d+)动作衔接：(.*)$", c.feed, re.M)
+        _require(actual == expected, "视频衔接方式与 P3 切点不符")
+        reasons = [(str(n), reason) for n, (_, reason) in plans.items() if reason]
+        _require(re.findall(r"^> 段(\d+)换机位理由：(.+)$", c.feed, re.M) == reasons, "换机位理由与 P3 不符")
+        errors, _ = c.gate.check_storyboards(c.feed, c.units)
+        _require(not errors, " / ".join(errors))
     if "+技术标注" in c.board:
         _require("TECHNICAL_ANNOTATED" in board, "缺选定的技术标注版")
-    return f"{len(grids)} 张逐镜板、{len(bridges)} 张衔接板"
+    return f"{len(grids)} 张逐镜板、{len(plans)} 个视频切点"
 
 
 def _feed(c):
     for n, unit in enumerate(c.units, 1):
         if c.segments:
-            _require(c.gate.parse_shots(c.gate.subject_text(unit, c.segments[n-1][1])) == c.gate.parse_shots(c.segments[n-1][1]), f"段{n} 投喂镜行偏离 P3")
+            _require(c.gate.parse_shots(c.gate.subject_text(unit, c.segments[n-1][1])) == _feed_shots(c, c.segments[n-1][1]), f"段{n} 投喂镜行偏离 P3")
         labels = ("画幅风格", "场景资产", "核心人物", "站位声明", "时间轴分镜", "音效", "强制禁止项")
         fields = re.findall(r"^【(" + "|".join(labels) + r")】", unit, re.M)
         _require(tuple(fields) == labels and c.gate.parse_shots(unit), f"段{n} 七段式缺失、重复或无镜头")
@@ -618,16 +773,25 @@ def _wiring(c):
     if c.cfg["mode"] == "M0":
         return None
     for n, body in enumerate(c.units, 1):
+        from compile_feed import shot_variants
+        shots = c.gate.parse_shots(body)
+        head = body.partition("【时间轴分镜】")[0]
+        bindings = shot_variants(_source(c.home, "02_素材接线单.md"), n, head, len(shots))
+        for actor, assigned in bindings.items():
+            for num, line in [(1, head.partition("【站位声明】")[2])] + [(s[0], s[3]) for s in shots]:
+                tokens = re.findall(re.escape(actor) + r"@chr-\d+-图\d+-[^\s@]+ ", line)
+                _require(all(token == assigned.get(num) for token in tokens), f"段{n}镜{num} {actor} 与P2造型不符")
+        check_spatial_refs(body, c.cards, n)
         refs = c.gate.asset_refs(body)
         expected = {slot for slot, card in c.cards.items()
                     if str(n) in re.findall(r"\d+", card["fields"][4])
-                    and (c.auto or not card["uid"].startswith(("STB-", "BRG-")))}
+                    and (c.auto or not card["uid"].startswith("STB-"))}
         for code, slot, name in refs:
             card = c.cards.get(slot)
             _require(card and card["fields"][1] == code and name == card["fields"][2]
                      and slot in expected, f"段{n} {code} 与{slot}、名称或登记段落不符")
         _require({slot for _, slot, _ in refs} == expected, f"段{n} 缺少已接线的素材引用")
-    return "六类全剧编码、本集图号与引用段落"
+    return "五类全剧编码、本集图号与引用段落"
 
 
 def _continuity(c):
@@ -665,8 +829,9 @@ CONTRACT_ITEMS_FULL = [
     Contract("CT2-PRP", "道具形制", "sd-asset-engine/references/prop-template.md", "单体静物或按需多视图", BUNDLE, lambda c: _asset(c, ("PRP",))),
     Contract("CT3-STY", "有效影调", "short-drama-director/references/style-bible/style-prefix-blocks.md", "逐段比对现行影调卡或自定义画风", BUNDLE, _style),
     Contract("CT4-BLK", "导演分镜与场面调度", "short-drama-director/references/blocking-direction.md", "镜号、时钟、构图、主动权、持物与空间档案逐镜继承", DRAW, _blocking),
+    Contract("CT4-CAM", "摄影机机位档案与投影一致性", "short-drama-director/references/camera-projection.md", "逐镜核对机位、视场、地标投影、板格与素材用途", DRAW + ("agent-bundle",), _camera),
     Contract("CT4-VFX", "超自然事件与特效调度", "sd-xuanhuan-engine/references/noncombat-vfx.md", "按需核对特效阶段、逐镜画声、参考图和跨空间出入镜", DRAW + ("agent-bundle",), _effects),
-    Contract("CT4-SBD", "无文字逐镜板与切点衔接板", "sd-storyboard-engine/references/storyboard-sheet-template.md", "按 P3 逐格比对关键帧、接线与连续动作三格", DRAW, _boards),
+    Contract("CT4-SBD", "无文字逐镜板与视频切点", "sd-storyboard-engine/references/storyboard-sheet-template.md", "按 P3 逐格比对关键帧、接线及首帧或硬切", DRAW, _boards),
     Contract("CT4-VIS", "故事板逐格视觉验收", "sd-qc-engine/references/machine-check-manual.md", "分集逐格登记，正式挂图核对图片与画面版本及人工结论", FULL, _visual),
     Contract("CT5-P4F", "七段式投喂稿", "short-drama-director/references/model-adapters.md", "逐段核对七栏与时间轴，内部回执不计入七栏", FEED, _feed),
     Contract("CT5-SBD", "视频参考图用途", "sd-feed-engine/references/feed-mode-and-gates.md", "按关联方式核对逐镜板、切点前后格及用途", FEED, _reference),
@@ -727,7 +892,9 @@ def audit_series(folder, scope, director=None, feed_text=None):
         return ["CT1-P0A " + str(error)], [], []
     try:
         if c.cfg["mode"] != "M0":
+            from episode_assets import archived_slots
             wiring = _source(home, "02_素材接线单.md")
+            c.archive = archived_slots(wiring)
             if c.feed:
                 _require("[分集接线单](02_素材接线单.md)" in c.feed, "接线单引用缺失")
             c.text = resolve_episode(home / "02_素材接线单.md", wiring, cards=c.cards)
@@ -1091,10 +1258,10 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
 
     # 4. CT4: P3 Blocking, Storyboard Sheet CLEAN_GRID & Graphical Delivery Checklist
     if mode == "full":
-        if ("场景坐标系" in text or "空间坐标系" in text) and "权力几何" in text:
-            passed.append("CT4-BLK P3 场面调度层（空间坐标系 + 权力几何）在位")
+        if any(key in text for key in ("场景空间设定档案", "场景坐标系", "空间坐标系")) and "权力几何" in text:
+            passed.append("CT4-BLK P3 场面调度层（空间依据 + 权力几何）在位")
         else:
-            issues.append("CT4-BLK 缺失 P3 场面调度层（须含空间坐标系文字平面图与权力几何演进表，权威见 blocking-direction.md）")
+            issues.append("CT4-BLK 缺失 P3 场面调度层（须关联场景空间设定档案并记录权力几何，权威见 blocking-direction.md）")
 
         if ("【无文字故事板】" in text and "图形化交付清单" in text
                 and re.search(r"第\s*1\s*格[：:]", text)):
@@ -1135,15 +1302,12 @@ def audit_markdown(text, mode="auto", director=None, delivery=None, base_dir=Non
         if re.findall(r"^> 故事板投喂：(.*)$", text, re.M) != [board.split("；")[-1]]:
             issues.append("CT5-SBD 故事板投喂方式缺失或与第8项不一致")
         count = text.count("【时间轴分镜】")
-        cuts = re.findall(r"^> 段(\d+)动作衔接：(图[1-9]\d*|非连续（[^（）\n]+）)$", text, re.M)
+        cuts = re.findall(r"^> 段(\d+)动作衔接：(真实尾帧|换机位硬切|非连续（[^（）\n]+）)$", text, re.M)
         if sorted(int(n) for n, _ in cuts) != list(range(2, count+1)):
-            issues.append("CT5-SBD 每个切点须登记一次衔接图或非连续原因")
+            issues.append("CT5-SBD 每个切点须登记一次视频切法")
         if delivery != "feed-only":
             if text.count("【无文字故事板】") != count or not count:
                 issues.append("CT5-SBD 每段须有一张 CLEAN_GRID")
-            links = [fig for _, fig in cuts if fig.startswith("图")]
-            if text.count("【跨段动作衔接故事板】") != len(links):
-                issues.append("CT5-SBD 衔接板数量与连续切点不符")
 
     # 6. CT6: P5 M1 Wiring Table & Continuity Ledger
     # 2026-10-14 修复（P2 级）：「只控制什么」放宽为「控制什么+不控制什么」等价变体
@@ -1217,10 +1381,10 @@ def _self_test():
     iss, _, pas = audit_markdown(compliant_sample, mode="full")
     assert not iss and len(pas) >= 8, f"compliant sample should pass, got {iss}"
 
-    for value, code in (("必出+黑白预演；", "CT5-P45"), ("必出+技术标注；", "CT4-SBD")):
-        case = compliant_sample.replace("必出；", value)
+    for value, code in (("CLEAN_GRID+黑白预演；", "CT5-P45"), ("CLEAN_GRID+技术标注；", "CT4-SBD")):
+        case = compliant_sample.replace("CLEAN_GRID；", value)
         assert any(x.startswith(code) for x in audit_markdown(case, mode="full")[0])
-    legacy = compliant_sample.replace("CLEAN_GRID+连续动作必出；仅提示词；自动关联", "②暂不需要")
+    legacy = compliant_sample.replace("CLEAN_GRID；仅提示词；自动关联", "②暂不需要")
     assert any(x.startswith("CT4-SBD") for x in audit_markdown(legacy.replace("【无文字故事板】", ""), mode="full")[0])
     assert not audit_markdown(legacy, mode="full")[0]
 

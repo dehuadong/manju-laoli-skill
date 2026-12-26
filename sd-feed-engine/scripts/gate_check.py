@@ -75,13 +75,13 @@ def img_gate_check(nfig, model, override=0):
     return (nfig > lim, lim)
 
 
-_REF = re.compile(r"(@(?:chr|scn|prp|pos|stb|brg)-\d{3,})-(图[1-9]\d*)-([^\s@，。；【】（）]+) (?=\S)")
+_REF = re.compile(r"(@(?:chr|scn|prp|pos|stb)-\d{3,})-(图[1-9]\d*)-([^\s@，。；【】（）]+) (?=\S)")
 
 
 def asset_refs(body):
     """校验原稿。头部声明来源，站位、镜行和发声拍复用同一完整绑定。"""
     refs = _REF.findall(body)
-    if "@//" in body or len(refs) != len(re.findall(r"@(?:chr|scn|prp|pos|stb|brg)-", body)):
+    if "@//" in body or len(refs) != len(re.findall(r"@[a-zA-Z]{3}-", body)):
         raise ValueError("素材须写 @编码-本集图号-名称，末尾留一个半角空格")
     head, _, tail = body.partition("【站位声明】")
     declared = set(re.findall("参考" + _REF.pattern, head))
@@ -374,19 +374,21 @@ def self_test():
         print('FAIL self-test: 闸门5 在 model=2.0 挂 10 图应超限（上限 9），实判合规'); ok = 1
     elif img_gate_check(40, '2.5', 40)[0]:
         print('FAIL self-test: 闸门5 --img-limit 覆盖失效（40 应放行 40 图）'); ok = 1
-    sample = "【场景资产】镜1起用图2。"
-    binding = "参考@图2的人物空间站位，其中蓝色人偶对应角色甲。"
-    if not check_g7_g8_v76(sample)[0] or check_g7_g8_v76(sample + binding)[0]:
+    sample = "【场景资产】参考@pos-102-图2-初始站位 "
+    binding = "镜1起锁定人物空间站位，其中蓝色人偶对应角色甲。"
+    if (not check_g7_g8_v76(sample)[0] or check_g7_g8_v76(sample + binding)[0]
+            or not check_g7_g8_v76(sample + binding.replace("锁定", "参考图2的"))[0]
+            or not check_g7_g8_v76(sample + binding + "再看图2。")[0]):
         print("FAIL self-test: G8-MANNEQUIN"); ok = 1
     bare = "【场景资产】参考@prp-013-图3-测试道具 "
     if not check_g7_g8_v76(bare)[0] or check_g7_g8_v76(bare + "用作道具参考，角色甲右手持握。")[0]:
         print("FAIL self-test: G8-ASSET-USE"); ok = 1
-    base = "机位侧=东侧朝西；固定可见锚=墙\n【场景资产】参考@scn-021-图1-空间甲 用作过渡场景参考。\n"
+    base = "【站位声明】画左靠墙\n【场景资产】参考@scn-021-图1-空间甲 用作过渡场景参考。\n"
     env = "时间=白昼；光影=西侧柔光；天气=晴；声音=虫鸣"
     left, right = base + "环境落点：" + env, base + "环境起点：" + env
-    fig = "；过渡场景图=图1"
+    fig = "；过渡场景图=沿用"
     cases = [(left, right, False), (left + fig, right + fig, False),
-             (left + fig, right, True), (left + fig, right.replace("图1", "图2") + fig, True),
+             (left + fig, right, True), (left + fig, right.replace("scn-021", "scn-022") + fig, True), (left + fig, right.replace("图1", "图2") + fig, True),
              (left, right.replace("晴", "阴") + "\n环境转场：原因=次日；声音=虫鸣切断", False),
              (left, right + "\n环境转场：原因=换场", True)]
     for value in ("白昼", "西侧柔光", "晴", "虫鸣"):
@@ -406,21 +408,19 @@ def self_test():
         if bool(check_performance(text, ["", body])[0]) != expected:
             print("FAIL self-test: G8-ACT"); ok = 1
     mode = "> 故事板投喂：自动关联"
-    linked = mode + "\n> 段2动作衔接：图3"
-    grid = "【场景资产】参考@stb-101-图1-逐镜板 锁构图，从左至右、逐行向下读@图1，第1至1格依次对应镜1至1。"
-    cut = "参考@brg-013-图3-动作板 "
+    linked = mode + "\n> 段2动作衔接：真实尾帧"
+    grid = "【场景资产】参考@stb-101-图1-逐镜板 锁构图，从左至右、逐行向下阅读，第1至1格依次对应镜1至1。"
     shot = "\n【时间轴分镜】\n0s-2s [镜头1] 转身。"
-    a = grid + cut + "仅镜1末取@图3左格。" + shot
-    b = grid.replace("01", "02").replace("图1", "图2") + cut + "镜1从@图3中格演到右格。" + shot
-    for plan, parts, bad in [(mode, [grid + shot], False), (linked, [a, b], False),
-                             (linked, [a, b.replace("中格", "左格")], True),
-                             (linked, [a, b.replace("图3", "图4")], True),
-                             (linked, [a.replace("@brg-", "@stb-"), b], True),
-                             (linked, [a, b.replace("@stb-", "@brg-")], True),
-                             (mode, [a, b], True), (mode, [a.replace("逐镜板", "预演板")], True),
-                             (linked.replace("自动关联", "仅资料"), [shot, shot], False),
-                             (mode.replace("自动关联", "仅资料"), [grid + shot], True),
-                             (linked.replace("图3", "非连续（跳时）"), [grid + shot, b.split(cut)[0] + shot], False)]:
+    a = grid + shot
+    b = grid.replace("101", "102").replace("图1", "图2") + shot
+    actual = b.replace("参考@", first_frame_slot(2) + "参考@").replace(shot, "第1格仅指镜1发展关键帧，起势以输入首帧为准。" + shot)
+    swap = linked.replace("真实尾帧", "换机位硬切") + "\n> 段2换机位理由：反打"
+    for plan, parts, bad in [(linked,[a,actual],False),(linked,[a,b],True),
+                             (linked,[a,actual.replace("段01","段02")],True),
+                             (linked,[a+"参考@xxx-001-图3-无效 ",actual],True),
+                             (swap,[a,b],False),(swap,[a,actual],True),
+                             (mode.replace("自动关联","仅资料"),[a],True),
+                             (linked.replace("真实尾帧","非连续（跳时）"),[a,b],False)]:
         if bool(check_storyboards(plan, parts)[0]) != bad:
             print("FAIL self-test: G8-SBD", plan); ok = 1
     if not ok:
@@ -473,6 +473,7 @@ def main():
             director = os.path.join(os.path.dirname(a.path), "03_导演分镜.md")
             if os.path.isfile(director):
                 from audit_contract import _segments, frame_rows
+                from compile_feed import visible_shots
                 with open(director, encoding="utf-8-sig") as source:
                     segments = _segments(source.read())
                 bodies = parse_units(text)
@@ -481,7 +482,7 @@ def main():
                 for i, ((_, body), (_, unit)) in enumerate(zip(segments, bodies), 1):
                     shots = parse_shots(body)
                     frame_rows(body, shots, i)
-                    if shots != parse_shots(subject_text(unit, body)):
+                    if visible_shots(shots) != parse_shots(subject_text(unit, body)):
                         raise ValueError(f"段{i} 投喂镜行与 P3 不符")
         except (OSError, ValueError) as error:
             sys.exit(str(error))
@@ -489,7 +490,7 @@ def main():
             sys.path.pop(0)
     a.model = a.model or "2.5"
     catalog = {int(n): (code, name.strip()) for n, code, name in re.findall(
-        r"^\s*\|\s*图(\d+)\s*\|\s*(@(?:chr|scn|prp|pos|stb|brg)-\d{3,})\s*\|([^|\n]+)\|", text, re.M)}
+        r"^\s*\|\s*图(\d+)\s*\|\s*(@(?:chr|scn|prp|pos|stb)-\d{3,})\s*\|([^|\n]+)\|", text, re.M)}
     if a.assets is None:
         a.assets = max(catalog, default=9)
     units = parse_units(text)
@@ -674,6 +675,10 @@ def _find_engine():
 
 
 
+def first_frame_slot(n):
+    return f"以〈段{n-1:02d}实际尾帧〉作为镜1首帧，沿画中动作继续。"
+
+
 def check_storyboards(text, bodies):
     """按投喂方式和逐切点判定核对生产板，不读取项目文件。"""
     modes = re.findall(r"^> 故事板投喂：(.*)$", text, re.M)
@@ -688,51 +693,52 @@ def check_storyboards(text, bodies):
         n = int(n)
         if not 2 <= n <= len(bodies) or n in links:
             fails.append(f"G8-SBD 段{n}切点越界或重复")
-        if re.fullmatch(r"图[1-9]\d*", value):
-            if value in used:
-                fails.append(f"G8-SBD 段{n}衔接图重复")
-            used.add(value)
+        if value in ("真实尾帧", "换机位硬切") or re.fullmatch(r"非连续（[^（）\n]+）", value):
             links[n] = value
-        elif re.fullmatch(r"非连续（[^（）\n]+）", value):
-            links[n] = None
         else:
-            fails.append(f"G8-SBD 段{n}须填衔接图号或非连续原因")
+            fails.append(f"G8-SBD 段{n}须选真实尾帧或硬切，禁止以静态构图替代真实首帧")
+    swaps = {}
+    for value, reason in re.findall(r"^> 段(\d+)换机位理由：(.*)$", text, re.M):
+        n = int(value)
+        if links.get(n) != "换机位硬切" or n in swaps or not reason.strip():
+            fails.append(f"G8-SBD 段{n}换机位理由缺失、重复或切点不连续")
+        swaps[n] = reason
     for n, body in enumerate(bodies, 1):
         tag = f"G8-SBD 段{n}"
         if n > 1 and n not in links:
             fails.append(f"{tag}缺动作衔接判定")
+        if links.get(n) == "换机位硬切" and n not in swaps:
+            fails.append(tag+"缺换机位理由")
+        assets = "".join(re.findall(r"【场景资产】([^【\n]*)", body))
+        real = links.get(n) == "真实尾帧"
+        if (body.count("实际尾帧〉") != int(real) or (real and first_frame_slot(n) not in assets)
+                or re.search(r"@(?!stb-|chr-|scn-|pos-|prp-)[a-zA-Z]{3}-|首帧取左格|从中格起|末取左格", body)):
+            fails.append(tag+"真实尾帧插槽错位、缺失或使用无效参考")
         if modes == ["仅资料"]:
-            if "@stb-" in body or "@brg-" in body:
-                fails.append(f"{tag}仅资料模式禁止挂载故事板")
+            if "@stb-" in body:
+                fails.append(tag+"仅资料模式禁止挂载故事板")
             continue
-        shots = parse_shots(body.split("【时间轴分镜】")[-1])
-        last = len(shots)
-        assets = "".join(re.findall(r"【场景资产】([^\n【]*)", body))
-        refs = re.findall(r"参考@(stb|brg)-\d{3,}-(图\d+)-([^\s@]+) (.*?)(?=参考@(?:stb|brg|pos|scn|prp)-|$)", assets)
-        if len(refs) != body.count("@stb-") + body.count("@brg-"):
-            fails.append(f"{tag}故事板须在场景资产中逐图注明用途")
-        expected = {fig for fig in (links.get(n), links.get(n+1)) if fig}
-        grids = 0
-        for kind, fig, name, use in refs:
-            if kind != ("brg" if fig in expected else "stb") or not re.search(rf"@?{fig}(?!\d)", use) or re.search(r"预演|技术标注|TECHNICAL_ANNOTATED|SHOT_TEXT", name):
-                fails.append(f"{tag}{fig}引用、用途或类型错误")
-            if fig in expected:
-                expected.remove(fig)
-                if fig == links.get(n):
-                    valid = re.search(r"镜1(?!\d).*?@?"+fig+r"中格.*?右格", use)
-                else:
-                    valid = re.search(rf"镜{last}末.*?@?{fig}左格", use)
-                if not valid:
-                    fails.append(f"{tag}{fig}衔接格或生效镜错误")
-            else:
-                grids += 1
-                if (fig in used or not last or "构图" not in use
-                        or not re.search(rf"从左至右.*?逐行向下.*?@?{fig}，第1至{last}格依次对应镜1至{last}(?!\d)", use)):
-                    fails.append(f"{tag}{fig}逐镜板重复或格镜映射错误")
-                used.add(fig)
-        if grids != 1 or expected:
-            fails.append(f"{tag}须有一张逐镜板并双向关联相邻连续切点")
+        last = len(parse_shots(body.split("【时间轴分镜】")[-1]))
+        refs = re.findall(r"参考@stb-\d{3,}-(图\d+)-([^\s@]+) (.*?)(?=参考@|$)", assets)
+        if len(refs) != 1 or body.count("@stb-") != 1:
+            fails.append(tag+"场景资产须有唯一逐镜板")
+            continue
+        fig, name, use = refs[0]
+        if real and "第1格仅指镜1发展关键帧，起势以输入首帧为准" not in use:
+            fails.append(tag+"首格不得替代真实尾帧")
+        if (fig in used or not last or "构图" not in use or re.search(r"图\d+", use)
+                or re.search(r"预演|技术标注|TECHNICAL_ANNOTATED|SHOT_TEXT", name)
+                or not re.search(rf"从左至右.*?逐行向下.*?，第1至{last}格依次对应镜1至{last}(?!\d)", use)):
+            fails.append(tag+fig+"逐镜板重复、类型或格镜映射错误")
+        used.add(fig)
     return fails, []
+
+
+def _with_environment(text, bodies):
+    # QC 注记留在代码围栏外。兼容旧稿内嵌记录。
+    return [body + "\n" + "\n".join(re.findall(
+        rf"^> 段{n}(环境(?:起点|落点|转场)：.+)$", text, re.M))
+        for n, body in enumerate(bodies, 1)]
 
 
 def check_performance(text, bodies):
@@ -756,7 +762,7 @@ def check_performance(text, bodies):
         records[key] = row
     if not records and not re.search(r"^> 段\d+表演", text, re.M):
         return [], ["G8-ACT 多段稿未附逐人表演交接记录，需人工核对末镜和首镜"]
-    for n, body in enumerate(bodies[1:], 1):
+    for n, body in enumerate(_with_environment(text, bodies)[1:], 1):
         tag = f"G8-ACT 段{n}→{n+1}"
         end = {a: v for (i, e, a), v in records.items() if i == n and e == "落点"}
         start = {a: v for (i, e, a), v in records.items() if i == n+1 and e == "起点"}
@@ -788,13 +794,21 @@ def check_performance(text, bodies):
 def check_g7_g8_v76(text, units=None):
     """V9.0.0-rev4 逐段空间交接硬检：
     - G7-MOUNT / G7-PENDING：多段稿挂载表 WARN 提醒
-    - G8-HANDOFF（段2+ 硬阻断 FAIL）：多段稿自第 2 段起，每段必须自带跨段空间交接卡（机位侧= / 固定可见锚= / 世界坐标）
+    - G8-HANDOFF（段2+ 硬阻断 FAIL）：多段稿自第 2 段起须有可见起势
     - G8-ANCHOR-REPEAT（段2+ 硬阻断 FAIL）：多段稿自第 2 段起，【场景资产】或【站位声明】必须复述房间物理锚点（C17i），防模型重排房间
     """
     fails, warns = [], []
     unit_list = list(units) if units else []
     if unit_list:
         bodies = [u[1] if isinstance(u, tuple) else str(u) for u in unit_list]
+        for n, body in enumerate(bodies, 1):
+            intro, _, timeline = body.partition("【时间轴分镜】")
+            first = parse_shots(timeline)
+            start = re.sub(r'“[^”]*”|"[^"]*"', '', intro + (first[0][3] if first else ""))
+            if re.search(r"(?:承接|紧接|延续|沿用|接续|保持|同|接)(?:上|前)一?(?:段|镜|片段|镜头)|(?:上|前)一?段(?:收尾|末帧|尾帧|末镜)", start):
+                fails.append(f"闸门4 段{n}：首镜依赖未提供的画面，请直接写本段参考图、起势和动作")
+            if "【时间轴分镜】" in body and re.search(r"镜序机位|CAM-\d+|空间路线[:：]|跨段空间交接[:：]|(?:机位侧|画框映射|固定可见锚)=|轴线锁定[:：]", body):
+                fails.append(f"G8-HANDOFF 段{n}：投喂正文混入内部调度数据，请改写为可见位置和动作")
         sb_fails, sb_warns = check_storyboards(text, bodies)
         fails.extend(sb_fails)
         warns.extend(sb_warns)
@@ -802,6 +816,7 @@ def check_g7_g8_v76(text, units=None):
         act_fails, act_warns = check_performance(text, bodies)
         fails.extend(act_fails)
         warns.extend(act_warns)
+        bodies = _with_environment(text, bodies)
         # 老稿无记录时提示人工核对。启用记录后逐个切点比对，转场须说明声音处理。
         if not any(re.search(r"^环境(?:起点|落点|转场)[:：]", b, re.M) for b in bodies):
             warns.append("G8-ENV 多段稿未记录环境起落点，需核对相邻镜的时间、光影、天气、声音")
@@ -821,9 +836,14 @@ def check_g7_g8_v76(text, units=None):
                         if not state.get(key):
                             fails.append(f"{tag} {label}缺{key}")
                     fig = state.get("过渡场景图")
-                    if fig is not None and (not re.fullmatch(r"图\d+", fig) or not re.search(
-                            rf"【场景资产】[^\n【]*参考@scn-\d+-{re.escape(fig)}-[^\s@]+ [^@。；\n]*过渡", body)):
-                        fails.append(f"{tag} {label}缺对应过渡场景图引用或用途")
+                    if fig is not None:
+                        refs = re.findall(r"参考@(scn-\d{3,}-图\d+-[^\s@]+) ([^@。；\n]*过渡[^@。；\n]*)",
+                                          "".join(re.findall(r"【场景资产】([^\n【]*)", body)))
+                        matches = [ref for ref, use in refs if len(refs) == 1 or label + "过渡" in use]
+                        if fig != "沿用" or len(matches) != 1:
+                            fails.append(f"{tag} {label}缺唯一过渡场景图引用或用途")
+                        else:
+                            state["过渡场景图"] = matches[0]
                     states.append(state)
                 jump = re.search(r"^环境转场[:：]原因=([^；;\n]+)[；;]声音=([^\n]+)", right, re.M)
                 if jump and not all(v.strip(' 。\r') for v in jump.groups()):
@@ -839,20 +859,21 @@ def check_g7_g8_v76(text, units=None):
     compass = ("北", "东北", "东", "东南", "南", "西南", "西", "西北")
     for idx, item in enumerate(unit_list or [text], 1):
         body = item[1] if isinstance(item, tuple) else str(item)
+        for field in re.findall(r"(?:【(?:核心人物|场景资产|站位声明|时间轴分镜)】|\[镜头\d+\])([^【\n]*)", body):
+            if re.search(r"图\d+", re.sub(r"@(?:chr|scn|pos|prp|stb)-\d{3,}-图\d+-", "", field)):
+                fails.append(f"G8-ASSET-USE 段{idx}：仅在完整素材标识中写图号，用途直接写动作或控制范围")
         for scene in re.findall(r"【场景资产】([^【\n]*)", body):
             # 逐项检查带编码的裸引用，保留已有括号内用途和前置用途写法。
             for ref in re.finditer(r"参考@(?:scn|pos|prp)-\d+-图\d+-[^\s@，。；]+ *(?=参考@|[。；;]|$)", scene):
                 fails.append(f"G8-ASSET-USE 段{idx}：{ref.group()} 缺少本段具体用途")
-            refs = re.findall(r"(?:镜\d+起用图|站位参考图[：:]\s*@图|参考\s*@?图(?=\d+\s*的人物空间站位))(\d+)", scene)
-            needed = set(refs)
-            needed.update(set(re.findall(r"@pos-\d+-图(\d+)-", scene)) & models.keys())
-            bindings = dict(re.findall(r"参考\s*@?图(\d+)\s*的人物空间站位[，,]\s*其中([^。；;\n]+)", scene))
-            for num in sorted(needed | bindings.keys()):
-                pairs = re.findall(r"([^，、,。\s]+?)色人偶对应@?([^，、,。\s]+)", bindings.get(num, ""))
+            # 每个白模只使用紧随自身完整标识的时点与人偶映射。
+            for num, use in re.findall(r"参考@pos-\d+-图(\d+)-[^\s@]+ (.*?)(?=参考@|$)", scene):
+                binding = re.match(r"镜\d+(?:起|到位后|关键帧|末)锁定人物空间站位，其中([^。；;\n]+)", use)
+                pairs = re.findall(r"([^，、,。\s]+?)色人偶对应@?([^，、,。\s]+)", binding[1] if binding else "")
                 roles = re.findall(r"(?:^|。)([^。，]+?)位于", models.get(num, ""))
                 mapped = [c + r if c + r in roles else c + "色" + r for c, r in pairs]
                 if not pairs or (roles and sorted(mapped) != sorted(roles)):
-                    fails.append(f"G8-MANNEQUIN 段{idx} 图{num}：请逐人核对「参考@图{num}的人物空间站位，其中×色人偶对应角色名」。")
+                    fails.append(f"G8-MANNEQUIN 段{idx} 图{num}：请逐人核对「镜号及生效时点锁定人物空间站位，其中×色人偶对应角色名」。")
         for m in re.finditer(r"机位侧=\s*([东西南北]{1,2})侧朝([东西南北]{1,2})\s*[;；]\s*画框映射=\s*(?:([东西南北]{1,2})左([东西南北]{1,2})右|画面左[·：:]\s*([东西南北]{1,2})[^；;\n]*?[／/]\s*画面右[·：:]\s*([东西南北]{1,2}))", body):
             side, look, left, right, left_anchor, right_anchor = m.groups()
             left, right = left or left_anchor, right or right_anchor
@@ -872,13 +893,11 @@ def check_g7_g8_v76(text, units=None):
     if "⏳待生成" in text:
         warns.append("G7-PENDING 挂载表内仍存在「⏳待生成」资产，正式投喂前请补齐")
 
-    anchor_pat = re.compile(r"门|窗|桌|椅|墙|柱|台|床|沙发|柜|廊|梯|北|南|东|西|前景|中景|背景|中央|画左|画右|左侧|右侧")
+    anchor_pat = re.compile(r"门|窗|桌|椅|墙|柱|台|床|沙发|柜|廊|梯|榻|案|路|坡|阶|树|道|画面[左右中]|前景|中景|背景|中央|画左|画右|左侧|右侧")
     if len(unit_list) >= 2:
         for idx, item in enumerate(unit_list, 1):
             body = item[1] if isinstance(item, tuple) else str(item)
             if idx == 1:
-                if "机位侧=" not in body and "固定可见锚=" not in body and "世界坐标" not in body:
-                    warns.append("G8-HANDOFF 段1建议在【站位声明】末行写明机位侧=/固定可见锚=，供段2继承")
                 continue
             # 段 2 及以后：硬阻断（仅对【场景资产】或【站位声明】非空的真实投喂段触发，不干扰空栏单测夹具）
             m_sc = re.search(r"【场景资产】([^【]*)", body)
@@ -887,17 +906,14 @@ def check_g7_g8_v76(text, units=None):
             bl_val = m_bl.group(1).strip() if m_bl else ""
             spatial_val = (sc_val + " " + bl_val).strip()
             if spatial_val:
-                if "机位侧=" not in body and "固定可见锚=" not in body and "世界坐标" not in body:
-                    fails.append(f"G8-HANDOFF 段{idx}：多段稿第{idx}段缺失跨段空间交接卡（须写明 机位侧=/固定可见锚=），防段2起站位漂移")
+                if not bl_val:
+                    fails.append(f"G8-HANDOFF 段{idx}：缺首帧可见位置或空镜起势")
                 if not anchor_pat.search(spatial_val):
                     fails.append(f"G8-ANCHOR-REPEAT 段{idx}：第{idx}段【场景资产/站位声明】未复述房间物理坐标或固定家具锚点（C17i）")
                 is_c_plus = ("母版" in sc_val and "站位参考" in sc_val)
                 is_c_2in1 = (("融合" in sc_val or "二合一" in sc_val) and ("站位" in sc_val or "替换" in sc_val))
                 if ("白模" in sc_val or "轴测" in sc_val) and not (is_c_plus or is_c_2in1):
                     fails.append(f"G8-SCHEME-C 段{idx}：带白模/融合图时【场景资产】须明确写清分工：双图分开写明 @场景母版 + 站位参考图 @白模；融合单图写明 融合参考图 @实景等轴测站位图")
-    else:
-        if "机位侧=" not in text and "固定可见锚=" not in text:
-            warns.append("G8-HANDOFF 多段投喂稿建议在【站位声明】末行补齐跨段空间交接卡（机位侧=/固定可见锚=）")
     return fails, warns
 
 

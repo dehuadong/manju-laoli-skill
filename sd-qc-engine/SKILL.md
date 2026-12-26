@@ -5,18 +5,22 @@ agent_created: true
 version: "9.0.0"
 ---
 
+**分集切点**。跨段视频只选两种方式。动作需连续时，用户从已生成的前段截取实际末帧，替换后段唯一的首帧插槽并作为起始图输入，未提供前只留占位。换机位硬切则切换主体或取景，用视线、动作和声音衔接，不重复前段末帧，不留插槽。跳时换场按非连续硬切登记。 执行 blocking-direction.md 的切点登记。
+
+**摄影机与投影**。先按 `short-drama-director/references/camera-projection.md` 执行 CT4-CAM。P4 按接线单逐段引用场景和站位素材。预演默认无图，CLEAN_GRID 可选用辅助图，也可不挂图。五宫格只取环境与光色，轴测白模只取生效镜的相对站位，不继承拼版、视角或人偶外观。同机位透视图经复核后可控构图。已有图片修改必须挂载对应原图局部编辑，禁止文生图替换。
+
 **超自然事件调度**。P3 和 full-project 执行 CT4-VFX。回查剧本遗漏、逐镜受力和进出空间的动作、声光、持物连续性，成图逐格验收，视频另核出现与消退时点。 权威规则与登记格式在 `sd-xuanhuan-engine/references/noncombat-vfx.md`。
 
 # sd-qc-engine · 成片质检与连续性管理专精引擎
 
-**分集空间继承**。先读 `short-drama-director/references/blocking-direction.md` 的场景空间设定档案。P2 建立全剧坐标和路线，P3 按镜段投影，白模取实际生效时刻，故事板与 P4 继承同一空间路线。CT4-BLK 联合检查，几何与表演仍须人工复核。
+**分集空间继承**。先读 `short-drama-director/references/blocking-direction.md` 的场景空间设定档案。地理方向、地标坐标、米制距离与路线只查全剧场景空间设定档案，摄影机参数与投影只查分集摄影机机位档案。按集、段、镜关联。P3、预演、视频参考故事板、逐镜板和 P4 只写可见地标、人物左右前后、落脚、视线、遮挡和动作，保留景别、焦段、角度与运镜。对白和专名保持原文。白模按实际时点生效。CT4-BLK 联合检查，几何与表演仍须人工复核。
 
 **分集剧本优先规则**。第 10 项时长策略与第 11 项台词权限独立继承。改词只在 P1 授权范围内进行，先核对保护清单。P3 与 P4 所称上游原文均指本集已回签拍摄稿。精简建议须回 P1 修订并回签后再同步，不得直接采用缺句稿。 P1 入口复核时长、保护行与权限。P3、P4 和 FULL 核对剧本回签摘要、说话人、逐字内容、顺序和次数。语义与场内揭示时点须人工判断。
 > ★ **V9.0.0 双阶段共享声明**：本引擎下 `references/sound-design-template.md` 与 `references/editing-transition-gate.md` 已升格为「**P3/P4 前置执行 + P5 质检复核**」双阶段共享权威，不再仅作事后质检。
 
 
 
-**资产复用与变体**。逐行核对处理方式与母版。复用零出图块，变体仅母版与差异，新建按原模板检查。检查六类全剧编号、文件名首用图号、场景与道具平铺目录、投喂引用尾随半角空格及本集图号映射及挂载段、来源图及真实文件状态。
+**资产复用与变体**。逐行核对处理方式与母版。复用图号须等于首用图号且零出图块，变体仅母版与差异，新建按原模板检查。检查五类全剧编号、文件名首用图号、场景与道具平铺目录、投喂引用尾随半角空格及本集图号映射及挂载段、来源图及真实文件状态。
 
 ## 一、角色定位
 
@@ -120,7 +124,7 @@ version: "9.0.0"
 - 总控三组 8 项必选锁（A/B/D 等，原 C 锁已取消）按总控 SKILL.md 〇节执行，本技能不重复定义。
 - 资产编号沿用总控「图N」体系与对应台账（**按素材形态区分：M0《外观档案册》/ M1《资产编号册 + 素材接线单》/ M2《资产图册》**；《剧组产出册》通用）。
 - 分集按 `CONTRACT_ITEMS_FULL` 核销。全剧管理/创作档案/ 下的创作索引、因果与称呼、角色表演档案由各集继承。在技能集合目录运行 `python short-drama-director/scripts/run_stage.py --stage P3 <分集目录>/03_导演分镜.md` 检查分镜，`python short-drama-director/scripts/run_stage.py --stage FULL <分集目录>/04_分镜投喂提示词.md` 执行 full-project 联合核销，`python short-drama-director/scripts/run_stage.py --stage QC <分集目录>/00_分集立项.md` 汇总各阶段与警告。单独 P4 通过不能替代 FULL。
-- **故事板核销**：按第8项分别核对 CT4-SBD、CT5-SBD、G8-SBD 与可选 CT5-P45。逐段检查 CLEAN_GRID，逐切点核对动作是否延续及衔接板，执行 `references/machine-check-manual.md` §八。
+- **故事板核销**：按第8项分别核对 CT4-SBD、CT5-SBD、G8-SBD 与可选 CT5-P45。逐段检查 CLEAN_GRID，逐切点核对实际尾帧或换机位硬切，执行 `references/machine-check-manual.md` §八。
 - **素材形态**：**本包不持有图**。三档 M0/M1/M2（默认 M1），**权威 = 总控 `short-drama-director/references/asset-delivery-modes.md`**。本引擎的**一致性门按形态改判**——M0/M1 比**文字档案**（发/服装/体态/年龄感/标志物；场景坐标系与 `SET_STATE`），**M2 才做图像级核验**。**禁止**：索要图片作为继续条件 · 因缺图阻断交付 · 声称"已核验/与资产图册一致"而实际从未见过图（机检兜底见 `sd-feed-engine/scripts/gate_check.py` 闸门 6B）。
 - 投喂格式唯一权威 = 总控 `short-drama-director/references/model-adapters.md`（七段式）。
 - Seedance 2.5 与 2.0 语法彻底分开禁混写；Seedance 侧时间轴整数秒口径（禁时间码、禁小数秒）。

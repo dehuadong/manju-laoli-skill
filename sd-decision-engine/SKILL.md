@@ -5,6 +5,8 @@ agent_created: true
 version: "9.0.0"
 ---
 
+**摄影机与投影**。先按 `short-drama-director/references/camera-projection.md` 执行 CT4-CAM。P4 按接线单逐段引用场景和站位素材。预演默认无图，CLEAN_GRID 可选用辅助图，也可不挂图。五宫格只取环境与光色，轴测白模只取生效镜的相对站位，不继承拼版、视角或人偶外观。同机位透视图经复核后可控构图。已有图片修改必须挂载对应原图局部编辑，禁止文生图替换。
+
 **超自然事件调度**。逐场辨认显形、托梦、附身、遁走、隔空作用及跨空间转移。导演先说明力量如何被察觉、如何作用、怎样收束，再选机位。P3 在本集导演决策区登记事件与逐镜证据。 权威规则与登记格式在 `sd-xuanhuan-engine/references/noncombat-vfx.md`。
 
 # sd-decision-engine · 决策引擎（导演选型依据层）

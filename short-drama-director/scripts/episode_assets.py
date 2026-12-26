@@ -13,11 +13,19 @@ def _read(path):
 
 
 def _card_path(folder, link, library):
-    match = re.fullmatch(r"\[((?:CHR|SCN|PRP|POS|STB|BRG)-\d{3,})\]\(([^)]+\.md)\)", link)
+    match = re.fullmatch(r"\[((?:CHR|SCN|PRP|POS|STB)-\d{3,})\]\(([^)]+\.md)\)", link)
     _require(match, f"全剧编号或链接无效 {link}")
     path = (folder / match[2]).resolve()
     _require(library in path.parents and path.is_file(), f"资产路径无效 {link}")
     return match[1], path
+
+
+def archived_slots(wiring):
+    """已退役且明确不挂视频的内部记录，不进入本集生产清单。"""
+    return {f[0] for line in wiring.splitlines() if line.startswith("|图")
+            for f in [line.strip("|").split("|")] if len(f) == 12
+            and f[7].strip().startswith("导演内部预演") and "不挂视频" in f[7]
+            and f[3] != "无文字故事板" and f[3].endswith("故事板")}
 
 
 def resolve_episode(filename, text, *, cards=None):
@@ -37,6 +45,7 @@ def resolve_episode(filename, text, *, cards=None):
         wiring, feed = _read(p2), "## P4 ·" + tail
         _require("## P2" not in text, "P4 重复嵌入资产")
     library = (episode.parent / "素材资产").resolve()
+    archive = archived_slots(wiring)
     index = {}
     origins = {}
     usage = {}
@@ -46,6 +55,9 @@ def resolve_episode(filename, text, *, cards=None):
         fields = line.strip("|").split("|")
         _require(len(fields) == 6, "索引列缺失")
         link, name, origin, parent, category = fields[:5]
+        if category.startswith("视频故事板/") and not link.startswith("[STB-"):
+            # 旧索引允许保留已退出生产的目录，活动接线仍须通过编号和来源检查。
+            continue
         uid, card = _card_path(library, link, library)
         first = origin.partition("集")[2]
         _require(card.name == f"{uid.lower()}-{first}-{name}.md",
@@ -57,6 +69,7 @@ def resolve_episode(filename, text, *, cards=None):
                  f"索引重复或来源无效 {uid} {origin}")
         for ref in fields[5].split("、"):
             _require(ref not in usage and re.fullmatch(r"第\d+集图\d+", ref), f"使用记录重复或无效 {ref}")
+            _require(ref.partition("集")[2] == first, f"复用须沿用首用图号 {uid} {origin} → {ref}")
             usage[ref] = uid
         _require(usage.get(origin) == uid, f"缺首用记录 {origin}")
         index[uid] = (card, name, origin, parent)
@@ -74,6 +87,8 @@ def resolve_episode(filename, text, *, cards=None):
         fields = [v.strip() for v in line.strip("|").split("|")]
         _require(len(fields) == 12, f"接线列数错误 {fields[0]}")
         slot, code, name, view = fields[:4]
+        if slot in archive:
+            continue
         link, mode, src = fields[-3:]
         uid, card = _card_path(episode, link, library)
         _require(uid in index and slot not in seen and code not in codes, f"未登记或重复 {slot} {uid}")
@@ -81,7 +96,7 @@ def resolve_episode(filename, text, *, cards=None):
         codes.add(code)
         registered, title, origin, parent = index[uid]
         kind, serial = uid.split("-")
-        expected_kind = next((k for token, k in (("白模", "POS"), ("衔接", "BRG"), ("故事板", "STB"),
+        expected_kind = next((k for token, k in (("白模", "POS"), ("故事板", "STB"),
                                                  ("角色", "CHR"), ("静物", "PRP"), ("场景", "SCN"))
                               if token in view), kind)
         for target in re.findall(r"\]\(([^)]+\.md)\)", fields[8]):

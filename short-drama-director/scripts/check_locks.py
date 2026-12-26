@@ -74,7 +74,7 @@ TEMPLATE = """<!-- LOCK-LEDGER:BEGIN -->
 [LOCK] name=D | value=①换机位硬切 | src=user | ev=卡片勾选「① 换机位硬切（首选推荐）」 | ts=YYYY-MM-DDTHH:MM
 [LOCK] name=板式 | value=①16:9 四格纯图板 | src=user | ev=卡片勾选「① 16:9 四格纯图板」 | ts=YYYY-MM-DDTHH:MM
 [LOCK] name=场景方案 | value=②五宫格加白模图（双图分开） | src=user | ev=卡片勾选「② 五宫格场景图 + 3D 彩棋白模图」 | ts=YYYY-MM-DDTHH:MM
-[LOCK] name=故事板 | value=CLEAN_GRID+连续动作必出；仅提示词；自动关联 | src=user | ev=卡片勾选「A+B、仅提示词、自动关联」 | ts=YYYY-MM-DDTHH:MM
+[LOCK] name=故事板 | value=CLEAN_GRID；仅提示词；自动关联 | src=user | ev=卡片勾选「A、仅提示词、自动关联」 | ts=YYYY-MM-DDTHH:MM
 [LOCK] name=I | value=13·都市冷暖电影感 | src=user | ev=卡片勾选「13 都市冷暖电影感」 | ts=YYYY-MM-DDTHH:MM
 <!-- LOCK-LEDGER:END -->"""
 
@@ -209,12 +209,12 @@ def audit_text(text, multi_segment=False):
             if dom == ovs:
                 fails.append("L6 `市场` 值非法（value=%s）：①国内精品 / ②海外发行 必须二选一（互斥铁律）" % val)
         elif canonical == "故事板":
-            if re.fullmatch(r"CLEAN_GRID\+连续动作必出(?:\+黑白预演)?(?:\+技术标注)?；(?:仅提示词|提示词并出图)；(?:自动关联|仅资料)", val):
+            if re.fullmatch(r"CLEAN_GRID(?:\+黑白预演)?(?:\+技术标注)?；(?:仅提示词|提示词并出图)；(?:自动关联|仅资料)", val):
                 pass
             elif re.fullmatch(r"(?:①?需要|②?暂?不需要|[①②])(?:（[^）]*）)?", val):
                 warns.append("L6 旧故事板锁仅表示黑白预演开关，生产板按默认规则执行")
             else:
-                fails.append("L6 故事板须确认 CLEAN_GRID+连续动作必出，可依次追加 +黑白预演、+技术标注，再用分号分隔交付与关联方式")
+                fails.append("L6 故事板须确认 CLEAN_GRID，可依次追加 +黑白预演、+技术标注，再用分号分隔交付与关联方式")
         elif canonical == "场景方案":
             has_opt3 = any(k in val for k in ("融合", "二合一", "C++", "c++", "单张实景"))
             has_opt2 = (any(k in val for k in ("加白模", "+白模", "+ 3D", "双图", "C+", "c+", "模板图+白模"))
@@ -242,7 +242,7 @@ def audit_text(text, multi_segment=False):
 def _self_test():
     filled = TEMPLATE.replace("YYYY-MM-DDTHH:MM", "2026-11-25T14:20")
     ok_text = "前文\n" + filled + "\n后文"
-    bad_text = "前文\n" + filled.replace("src=user", "src=default", 1) + "\n后文"
+    bad_text = "前文\n" + re.sub(r"(name=市场 [^\n]*?)src=user", r"\1src=default", filled, count=1) + "\n后文"
     no_block = "# 立项包\n| 锁 | 值 |\n|---|---|\n| A 模型 | Seedance 2.5（默认） |"
 
     p1, f1, _ = audit_text(ok_text, multi_segment=True)
@@ -255,8 +255,8 @@ def _self_test():
         ("无台账块应 FAIL", bool(f3) and any("L1" in x for x in f3)),
     ]
     for option, valid in (("+黑白预演", True), ("+技术标注", True), ("+黑白预演+技术标注", True),
-                          ("+黑白预演+黑白预演", False), ("+暂不需要", False)):
-        sample = ok_text.replace("必出；仅提示词；自动关联", "必出" + option + "；提示词并出图；仅资料")
+                          ("+黑白预演+黑白预演", False), ("+暂不需要", False), ("+连续动作必出", False)):
+        sample = ok_text.replace("CLEAN_GRID；仅提示词；自动关联", "CLEAN_GRID" + option + "；提示词并出图；仅资料")
         checks.append(("故事板选项" + option, bool(audit_text(sample)[1]) != valid))
     bad = [name for name, ok in checks if not ok]
     for name, ok in checks:
@@ -442,14 +442,18 @@ def episode_config(filename, *, multi=False, preview=False):
     multi = declared_multi
     _require(_field(local, "段落类型") in ("单段", "多段") and
              (not times or (len(times) > 1) == multi), "段落类型与分段不一致")
+    # 兼容旧凭证，只规范内存中的有效值，原始文件、证据与散列保持不变。
     for group in (common, rows):
+        if "故事板" in group:
+            item = group["故事板"]
+            group["故事板"] = dict(item, value=item["value"].replace("CLEAN_GRID+连续动作必出", "CLEAN_GRID", 1))
         _, errors, _ = audit_text(_render(group), multi_segment=(multi and group is rows) or "D" in group)
         _require(not errors, " / ".join(errors))
     for key in overrides:
         _require(key not in common or overrides[key]["value"] != common[key]["value"],
                  f"{key} 与全剧相同，删除重复覆盖")
     values = {key: row["value"] for key, row in rows.items()}
-    _require(values["故事板"].startswith("CLEAN_GRID+"), "须补齐新版故事板交付及关联选项")
+    _require(values["故事板"].startswith(("CLEAN_GRID+", "CLEAN_GRID；")), "须补齐新版故事板交付及关联选项")
     model = re.search(r"2\.[056]", values["A"])[0]
     aspect = re.search(r"16:9|9:16|21:9", values["B"])[0]
     if times:

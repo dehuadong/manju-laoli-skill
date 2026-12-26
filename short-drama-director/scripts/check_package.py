@@ -122,7 +122,7 @@ import subprocess
 import warnings
 
 VERSION = "9.0.0"
-EXPECTED_REFS = 54   # 46 份顶层规则库 + style-bible 8 份
+EXPECTED_REFS = 55   # 47 份顶层规则库 + style-bible 8 份
 SUB_SKILLS = [
     "sd-decision-engine", "sd-recon-engine", "sd-script-engine",
     "sd-asset-engine", "sd-storyboard-engine", "sd-combat-engine", "sd-xuanhuan-engine",
@@ -538,8 +538,8 @@ check("㉒ blocking-direction 含关键道具账（持有 / 手位 / 落点 / �
       "持有" in bd and "手位" in bd and "落点" in bd)
 check("㉒ blocking-direction 声明不重复定义镜头策略四模式（权威仍归 editing-transition-gate）",
       "不重复定义" in bd and "editing-transition-gate" in bd)
-check("㉒ 禁图口径已收窄：导演稿允许文字平面图 + 投喂词仍禁任何图",
-      "投喂词" in bd and ("图画在导演稿里" in bd or "图在导演稿里" in bd)
+check("㉒ 文字平面图留在空间档案，导演分镜和投喂稿只写可见关系",
+      "投喂词" in bd and "场景空间设定档案保存平面图" in bd and "镜内可见关系" in bd
       and "投喂词" in read(os.path.join(refs_dir, "model-adapters.md"))
       and "blocking-direction.md" in read(os.path.join(refs_dir, "model-adapters.md")))
 check("㉒ SKILL 挂线场面调度（权威归属表 + 强制读取清单 + 路由表）",
@@ -1104,7 +1104,7 @@ check("㊱ 去遗留后零断链（总控/子技能两侧入链点均已改指�
       "残留: " + "; ".join(_dangling))
 check("㊱ 计数口径同步（SKILL 声明 == EXPECTED_REFS · 元规则四）",
       "45 份" not in skill and "36 份" not in skill and "37 份" not in skill
-      and "38 份" not in skill and f"{EXPECTED_REFS} 份规则库" in skill and EXPECTED_REFS == 54)
+      and "38 份" not in skill and f"{EXPECTED_REFS} 份规则库" in skill and EXPECTED_REFS == 55)
 check("㊲ M1 出图提示词配套纪律（asset-delivery-modes §4.4 · 2026-10-09 用户实测退回）",
       "出图提示词配套纪律" in _ade and "全套 P2.5 出图提示词" in _ade
       and "character-portrait-templates.md" in _ade and "scene-grid-template.md" in _ade
@@ -1540,7 +1540,7 @@ check("ㆂ 互锁⑦：camera-transitions-6types.md 指认本库为「扩写 + �
 check("ㆂ 互锁⑧：README 文件清单登记 creative-transition-library 行 + D 锁口径四选一",
       "| 衔接 | `creative-transition-library` |" in read(os.path.join(BASE, "README.md")))
 check("ㆂ 互锁⑨：计数口径同步（SKILL 声明 == EXPECTED_REFS · 元规则四）——本库入包后 SKILL 声明须同步",
-      f"{EXPECTED_REFS} 份规则库" in skill and EXPECTED_REFS == 54
+      f"{EXPECTED_REFS} 份规则库" in skill and EXPECTED_REFS == 55
       and "45 份" not in skill and "37 份" not in skill and "38 份" not in skill)
 check("ㆂ 互锁⑩：必查清单登记第 33 项「技巧型转场（D 锁 ④）」（按需 · 非每段必用）",
       "| 33 | **技巧型转场（D 锁 ④）**" in read(os.path.join(refs_dir, "prompt-feeding-checklist.md")))
@@ -1835,16 +1835,16 @@ _dlv26 = read(os.path.join(BASE, "references", "asset-delivery-modes.md"))
 _spa26 = read(os.path.join(BASE, "references", "asset-spatial-ledger.md"))
 _amr26 = read(os.path.join(PKG, "sd-feed-engine", "references", "asset-mapping-and-rules.md"))
 _sst26 = read(os.path.join(PKG, "sd-storyboard-engine", "references", "storyboard-sheet-template.md"))
-check("◇1：六类资产在交付规范中具有独立编码和文件名",
+check("◇1：五类资产在交付规范中具有独立编码和文件名",
       all(f"|{kind}-NNN|@{kind.lower()}-NNN|{kind.lower()}-NNN-图F-名称.md|" in _dlv26
-          for kind in ("CHR", "SCN", "PRP", "POS", "STB", "BRG")))
+          for kind in ("CHR", "SCN", "PRP", "POS", "STB")))
 check("◇2：三族锚点同源（asset-spatial-ledger 声明 @CHR/@SCN/@PRP）",
       "@CHR/@SCN/@PRP 属性" in _spa26)
 check("◇3：场景资产栏包含道具，全剧编码与本集图号在投喂和故事板模板一致",
       "【场景资产】参考@scn-NNN-图" in _mdl_adp and "参考@prp-NNN-图" in _mdl_adp
       and "道具锚定纪律（" in _mdl_adp and "治「道具无 @ 位」" in _mdl_adp
       and all("参考@prp-NNN-图M-道具名" in doc for doc in (_sfe_skill, _amr26, _sst26))
-      and all(f"参考@{kind}-NNN-图" in _sst26 for kind in ("stb", "brg")))
+      and "参考@stb-NNN-图" in _sst26 and "真实尾帧" in _sst26 and "硬切" in _sst26)
 
 # ------------------------------------------------- [E*27] 特写占比与分镜字段完整性域
 section("[E*27] 特写占比与分镜字段完整性域（2026-10-13 项目体检修复）")

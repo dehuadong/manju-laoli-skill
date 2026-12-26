@@ -6223,14 +6223,14 @@ def finalize_checks(text, issues, warns, *, delivery=None, contract=False,
     _asset_elsewhere = bool(re.search(
         r"资产另册|资产提示词见|资产提示词分|出图提示词分|人物立绘提示词|场景提示词\.md", text))
     if _is_feed_unit and not _asset_elsewhere:
-        _has_ref = bool(re.search(r"@(?:chr|scn|prp|pos|stb|brg)-|@CHR-|@SCN-|@PRP-", text)) or bool(
+        _has_ref = bool(re.search(r"@(?:chr|scn|prp|pos|stb)-|@CHR-|@SCN-|@PRP-", text)) or bool(
             re.search(r"【(?:核心人物|场景资产)】[^\n]*（图\s*\d+", text))
         _has_body = bool(re.search(r"全图共\s*4\s*格|八格拼版|【五宫格内容分配】|【九宫格内容分配】|道具设定图", text))
         _has_body |= bool(re.search(r"【变体母版】|\|\s*复用\s*\|\s*(?:本集|第\d+集)图\d+\s*\|", text))
         if _has_ref and not _has_body:
             warns.append(
                 "C34 引用资产但未附资产段：本稿引用了资产图号"
-                "（六类全剧编码挂载形态，或「@人名（图N）」「场景名（图N / 图M）」纯图号形态，"
+                "（五类全剧编码挂载形态，或「@人名（图N）」「场景名（图N / 图M）」纯图号形态，"
                 "含图号速查与素材接线单），但正文里没有任何资产提示词段"
                 "（无「全图共 4 格」/「【五宫格内容分配】」/「道具设定图」）。"
                 "按 SKILL「md 正文只放两样：资产提示词 + 分镜提示词」，资产应同稿交付；"

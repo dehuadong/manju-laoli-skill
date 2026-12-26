@@ -5,11 +5,15 @@ agent_created: true
 version: "9.0.0"
 ---
 
+**分集切点**。跨段视频只选两种方式。动作需连续时，用户从已生成的前段截取实际末帧，替换后段唯一的首帧插槽并作为起始图输入，未提供前只留占位。换机位硬切则切换主体或取景，用视线、动作和声音衔接，不重复前段末帧，不留插槽。跳时换场按非连续硬切登记。 执行 blocking-direction.md 的切点登记。
+
+**摄影机与投影**。先按 `short-drama-director/references/camera-projection.md` 执行 CT4-CAM。P4 按接线单逐段引用场景和站位素材。预演默认无图，CLEAN_GRID 可选用辅助图，也可不挂图。五宫格只取环境与光色，轴测白模只取生效镜的相对站位，不继承拼版、视角或人偶外观。同机位透视图经复核后可控构图。已有图片修改必须挂载对应原图局部编辑，禁止文生图替换。
+
 **超自然事件调度**。P4 逐镜继承 P3 特效动作和声音，写清作用时点、方向、环境反馈、结束痕迹及过界接续。参考图逐一注明生效镜和用途。核对展开后字数，不增设投喂栏目。 权威规则与登记格式在 `sd-xuanhuan-engine/references/noncombat-vfx.md`。
 
 # sd-feed-engine · 投喂引擎（交付层 · 最后一道关）
 
-**分集空间继承**。先读 `short-drama-director/references/blocking-direction.md` 的场景空间设定档案。P2 建立全剧坐标和路线，P3 按镜段投影，白模取实际生效时刻，故事板与 P4 继承同一空间路线。CT4-BLK 联合检查，几何与表演仍须人工复核。
+**分集空间继承**。先读 `short-drama-director/references/blocking-direction.md` 的场景空间设定档案。地理方向、地标坐标、米制距离与路线只查全剧场景空间设定档案，摄影机参数与投影只查分集摄影机机位档案。按集、段、镜关联。P3、预演、视频参考故事板、逐镜板和 P4 只写可见地标、人物左右前后、落脚、视线、遮挡和动作，保留景别、焦段、角度与运镜。对白和专名保持原文。白模按实际时点生效。CT4-BLK 联合检查，几何与表演仍须人工复核。
 
 **分集剧本优先规则**。第 10 项时长策略与第 11 项台词权限独立继承。改词只在 P1 授权范围内进行，先核对保护清单。P3 与 P4 所称上游原文均指本集已回签拍摄稿。精简建议须回 P1 修订并回签后再同步，不得直接采用缺句稿。
 > ★ **V9.0.0 前置挂接**：封装声音段与内联对白前必复核 `sd-qc-engine/references/sound-design-template.md §一~§二`（OS 闭口、VO 不复述画面、动作 SFX 不盖人声、善用静默）。 画内开口必须内联至动作拍，禁镜末台词字段。见 `references/feed-mode-and-gates.md` 闸门 4·补。
@@ -112,7 +116,7 @@ version: "9.0.0"
 
 ### 步骤 8 · 过投喂层闸门（★P14 一次跑完，不重复质检）
 > 核对 P2.5 卡片与 P2 清单中的编号和链接，运行 `python short-drama-director/scripts/run_stage.py --stage P4 04_分镜投喂提示词.md --model <2.5|2.0> --aspect <画幅>`，通过后交付。
-按第8项执行 `references/feed-mode-and-gates.md` 的 G8-SBD。默认逐段关联 CLEAN_GRID，连续动作切点双向绑定同一三格板，黑白预演独立可选且不挂载。
+按第8项执行 `references/feed-mode-and-gates.md` 的 G8-SBD。默认逐段关联 CLEAN_GRID，跨段按 P3 核对视频切法，黑白预演独立可选且不挂载。
 
 按 `feed-mode-and-gates.md` §二·**闸门分工表**校验：**本层只管 C 系没有的七类**（节奏档位 / 台词时长 / 段级字数 / 交接话术 / 图号上限 / 图号越库 / 素材形态）；**结构完整性（【】配对、镜号连续、七段式缺字段、【接续状态】残留）与镜长雷同、台词缺语气位一律归 C 系机检**，本层不再写第二遍。机器化一条命令：`python scripts/gate_check.py <稿.md> --model 2.5 --aspect 16:9`——脚本会自动调用总控 `validate_prompt.py` 并把 C 系结果合并进同一份报告（找不到引擎时会明确提示需另跑，不得当成全绿）。
 **闸门 6 已扩展**为「**编号一致性 + 素材形态一致性**」：`--mode M0` 而稿内有图号 → FAIL；`--mode M1` 而稿内有图号但无《素材接线单》→ WARN；稿内图号 ∉ 接线单图号集合 → FAIL（判据见总控 `short-drama-director/references/asset-delivery-modes.md` §八）。

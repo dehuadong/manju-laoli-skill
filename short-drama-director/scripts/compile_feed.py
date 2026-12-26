@@ -94,6 +94,25 @@ def _orientation_word(aspect):
     return "横屏"
 
 
+def visible_shots(shots):
+    return [(num, start, stop, visible_action(line)) for num, start, stop, line in shots]
+
+
+def visible_action(text):
+    """只转换调度说明。发声拍、引号内原话、声音及背景保持原样。"""
+    action, sep, tail = text.partition("背景：")
+    action, sound, audio = action.partition("声音：")
+    parts = re.split(r'(\{[^{}]*\}|“[^”]*”|"[^"]*")', action)
+    distance = r"(?:\d+(?:\.\d+)?|[一二两三四五六七八九十]+)米半?"
+    for i in range(0, len(parts), 2):
+        s = re.sub(r"，?机位侧=[东西南北]+侧朝[东西南北]+；画框映射=[东西南北]+左[东西南北]+右。", "。", parts[i])
+        s = re.sub("高出" + distance + "的", "较高处的", s)
+        s = re.sub(r"(自画[左右][^，。]{0,6}?)向([左右])上坡", r"\1沿脚下的路向\2上坡", s)
+        s = re.sub("以[东西南北]" + distance + "的", "附近的", s)
+        parts[i] = re.sub(r"(在[\u4e00-\u9fff]{1,4}[东西南北])" + distance + "处", r"\1侧", s)
+    return "".join(parts) + sound + audio + sep + tail
+
+
 def inline_action(action, dialogue, duration):
     """预排多拍直接保留。独立的单句 dialogue 默认与本镜动作同时起声。"""
     dlg = (dialogue or "无").strip("。 ")
@@ -157,6 +176,13 @@ def compile_project_to_feed(state):
     props = state.get("props", {})
     segments = state.get("segments", [])
     total_segs = max(len(segments), 1)
+    def token(item, name):
+        code = item.get("id", "").lower()
+        if not re.fullmatch(r"(?:scn|chr|prp)-[0-9]+", code):
+            raise ValueError(f"{name} 缺可解析的全剧素材编号")
+        kind, serial = code.split("-")
+        return f"@{kind}-{int(serial):03d}-图{item['fig_no']}-{name} "
+
     used_figs = []
 
     for idx, seg in enumerate(segments, 1):
@@ -165,11 +191,13 @@ def compile_project_to_feed(state):
         scn_name = seg.get("scene", "")
         scn = scenes.get(scn_name, {})
         scn_fig = scn.get("fig_no")
+        if any(k in scn.get("view", "") for k in ("五宫格", "轴测", "俯视规划", "融合规划")):
+            scn_fig = None
         if mode != "M0" and scn_fig:
             used_figs.append((scn_fig, f"场景·{scn_name}", "锁定空间几何、建筑材质与主光源方向", "不控制人物站位与动作"))
-            scn_tag = f"@{scn_name}（参考图{scn_fig}）"
+            scn_tag = f"参考{token(scn, scn_name)}锁定空间布局和材质。"
         else:
-            scn_tag = f"@{scn_name}（{scn.get('coords', '')}；{scn.get('set_states', {}).get('default', '')}；{scn.get('media_layer', '')}）"
+            scn_tag = f"{scn_name}（{scn.get('set_states', {}).get('default', '')}；{scn.get('media_layer', '')}）"
         # ★时段光影基准（2026-10-15 · model-adapters §5.0.5b）：场景资产立唯一光影基准，镜行只写增量
         _lt = scn.get("lighting", "")
         if _lt:
@@ -197,7 +225,7 @@ def compile_project_to_feed(state):
             if mode != "M0" and cfig:
                 used_figs.append((cfig, f"角色·{cname}", f"锁定{cname}面部五官、头身比与基础服装形制", "不控制本段动作姿态与已声明偏离的配饰状态"))
                 cast_parts.append(
-                    f"@{cname}（参考图{cfig}，声线锁：{vlock}{dev_str}）"
+                    f"{cname}参考{token(cinfo, cname)}{look}（声线锁：{vlock}{dev_str}）"
                 )
             else:
                 cast_parts.append(
@@ -210,11 +238,14 @@ def compile_project_to_feed(state):
             mdesc = pinfo.get("material_desc", "")
             if mode != "M0" and pfig:
                 used_figs.append((pfig, f"道具·{pname}", f"锁定{pname}外观形制与材质", "不控制持握人物与运动轨迹"))
-                scn_tag += f"；@PRP-{pname}（参考图{pfig}）"
+                scn_tag += f"；参考{token(pinfo, pname)}锁定{mdesc or pname}形制。"
             else:
                 scn_tag += f"；@PRP-{pname}（{mdesc}）"
 
         standing_str = "；".join(seg.get("standing", []))
+        standing_str = re.sub(r"(?:^|[ |；\n]+)(?:机位侧|固定可见锚|画框映射)=[^|；\n]*", "", standing_str).strip(" ；|")
+        if not standing_str and seg.get("standing"):
+            raise ValueError("请提供首帧人物位置或空镜可见景物")
         # ★P9 修（C40d 缺口）：C 类段必须显式写「除 @X 外无其他人物」——
         #   crowd-behavior-direction.md §2.1 原文：C 类（密闭双人/打戏/纯特写/声明无人）
         #   「必须写」这句，且机检对 C 类只查这一句声明。此前编译器从不写，
@@ -247,6 +278,9 @@ def compile_project_to_feed(state):
                     settle_t = max(st_t, ed_t - 1.0)
                     act += f"；第 {settle_t:g} 秒起运动收束，末 0.5 秒全体人物保持姿态与站位、动作完全稳停定格"
             snd = sh.get("sound", "环境音").rstrip("。 ")
+            act = visible_action(act)
+            from audit_contract import check_visible_copy
+            check_visible_copy("。".join((standing_str, scn_tag, spec, act)), f"镜{no}")
             shot_lines.append(f"{t_str} [镜头{no}] {spec}。{act}。声音：{snd}。")
 
         sfx_sum = seg.get("sfx_summary", "自然环境音，对白清晰置顶")
@@ -260,6 +294,13 @@ def compile_project_to_feed(state):
         #   修法：第 2 段起自动在段缝说明区写桥接行（承接 + 声音先入 + 情绪递进），
         #   这三样都在 C38 的桥接词表内。桥接选择是**默认值**，不是替用户拍板——
         #   真要跳切，把这一行改成「硬切跳」即可（C38 同样认）。
+        if mode != "M0":
+            for name, item in sorted(chars.items(), key=lambda pair: -len(pair[0])):
+                if item.get("fig_no"):
+                    ref = name + token(item, name)
+                    standing_str = re.sub("@"+re.escape(name)+r" *", lambda _: ref, standing_str)
+                    _c_decl = re.sub("@"+re.escape(name)+r" *", lambda _: ref, _c_decl)
+                    shot_lines = [re.sub("@"+re.escape(name)+r" *", lambda _: ref, line) for line in shot_lines]
         _bridge = []
         if idx > 1:
             bridge = seg.get("bridge", "").strip()
@@ -270,10 +311,10 @@ def compile_project_to_feed(state):
             f"## 【投喂单元 {idx}/{total_segs} · {sid}】",
             *_bridge,
             "```text",
-            f"【画幅风格】{aspect} {_orientation_word(aspect)}，{era}，{style_card}，{seg_type}（aspect_ratio={aspect}）",
+            f"【画幅风格】{aspect} {_orientation_word(aspect)}，{era}，{style_card}，{seg_type}",
             f"【场景资产】{scn_tag}",
             f"【核心人物】{'；'.join(cast_parts)}",
-            f"【站位声明】{standing_str}{_c_decl}" + (f" 机位侧={seg.get('camera_side', '基准机位侧')} | 固定可见锚={seg.get('fixed_anchor', '房间主墙与固定家具')}" if (total_segs >= 2 and "机位侧=" not in standing_str and "固定可见锚=" not in standing_str) else ""),
+            f"【站位声明】{standing_str}{_c_decl}",
             "【时间轴分镜】",
             *shot_lines,
             f"【音效】{sfx_sum}",
@@ -404,19 +445,192 @@ def build_g7_mount_table(segments_meta):
     return "\n".join(lines) + "\n"
 
 
+def cut_plan(segment, n, archive=()):
+    """由 P3 直接指定视频切法。旧稿已退役的内部编号只读迁移。"""
+    def field(label):
+        values = re.findall(r"^" + label + r"：([^\n]*)$", segment, re.M)
+        if len(values) > 1 or values and not values[0].strip():
+            raise ValueError(f"段{n} {label}重复或为空")
+        return values[0].strip() if values else ""
+    kind = field(f"> 段{n}动作衔接")
+    reason = field(f"> 段{n}换机位理由")
+    if kind in archive:
+        kind = "换机位硬切" if reason else "真实尾帧"
+    if kind == "换机位硬切" and reason:
+        return kind, reason
+    if not reason and (kind == "真实尾帧" or
+                       re.fullmatch(r"非连续（[^（）\n]+）", kind) and kind[4:-1].strip()):
+        return kind, ""
+    raise ValueError(f"段{n} 请登记真实尾帧、换机位硬切并注明理由，或非连续（原因）")
+
+
+def check_cut(kind, before, after):
+    if kind == "真实尾帧" and before[4] != after[2]:
+        raise ValueError("真实尾帧接续前镜结束与后镜起始不同")
+    if kind == "换机位硬切" and (before[1] == after[1] or before[4] == after[2]):
+        raise ValueError("换机位硬切须实际改变取景并独立描述起势")
+
+
+def shot_variants(wiring, n, head, total):
+    """同段多造型按 P2 镜号分配，段首取镜1。"""
+    roles = {}
+    for actor, token, slot in re.findall(r"([\w·]+)参考(@chr-\d+-(图\d+)-[^\s@]+ )", head):
+        roles.setdefault(actor, {})[slot] = actor + token
+    result = {}
+    for actor, options in roles.items():
+        if len(options) < 2:
+            continue
+        rows = re.findall(rf"^- 造型绑定：段{n} {re.escape(actor)} (.+)$", wiring, re.M)
+        if len(rows) != 1:
+            raise ValueError(f"段{n} {actor} 需要唯一的 P2 造型绑定")
+        assigned = {}
+        for term in rows[0].split():
+            match = re.fullmatch(r"镜(\d+)(?:-(\d+))?=(图\d+)", term)
+            if not match or match[3] not in options:
+                raise ValueError(f"段{n} {actor} 造型绑定不符 {term}")
+            start, end = int(match[1]), int(match[2] or match[1])
+            if not 1 <= start <= end <= total:
+                raise ValueError(f"段{n} {actor} 造型镜号越界")
+            for shot in range(start, end+1):
+                if shot in assigned:
+                    raise ValueError(f"段{n}镜{shot} {actor} 造型重复")
+                assigned[shot] = options[match[3]]
+        result[actor] = assigned
+    return result
+
+
+def bind_shot(line, shot, mapping, variants):
+    if not mapping:
+        return line
+    pattern = "@(" + "|".join(map(re.escape, sorted(mapping, key=len, reverse=True))) + ")"
+    def expand(m):
+        actor = m[1]
+        if actor not in variants:
+            return mapping[actor]
+        if shot not in variants[actor]:
+            raise ValueError(f"镜{shot} {actor} 缺 P2 造型绑定")
+        return variants[actor][shot]
+    return re.sub(pattern, expand, line)
+
+
+def compile_episode(home):
+    """分集增量编译。保留已审的非镜行字段，以 P3、接线和画面表重建镜行与故事板用途。"""
+    from pathlib import Path
+    from audit_contract import _segments, frame_rows, check_visible_copy, check_spatial_refs, check_board_refs
+    from episode_assets import resolve_episode, archived_slots
+    sys.path.insert(0, os.path.join(SCRIPT_DIR, "../../sd-feed-engine/scripts"))
+    try:
+        import gate_check as gate
+    finally:
+        sys.path.pop(0)
+    home = Path(home)
+    read = lambda name: (home / name).read_text(encoding="utf-8-sig")
+    segments = _segments(read("03_导演分镜.md"))
+    cards = {}
+    wiring = home / "02_素材接线单.md"
+    ledger = read(wiring.name)
+    resolve_episode(wiring, ledger, cards=cards)
+    for card in cards.values():
+        if card["uid"].startswith("STB-"):
+            check_board_refs(card["body"], cards, card["uid"])
+    if not (home / "04_分镜投喂提示词.md").is_file():
+        raise ValueError("--episode 为增量编译，缺少已审 P4 栏目底稿")
+    text = read("04_分镜投喂提示词.md")
+    units = gate.parse_units(text)
+    if len(units) != len(segments):
+        raise ValueError("P4 既有单元与 P3 段数不一致")
+    import check_locks
+    auto = check_locks.episode_config(home / check_locks.PLAN)["values"]["故事板"].endswith("自动关联")
+    if auto != ("> 故事板投喂：自动关联" in text):
+        raise ValueError("P4 故事板关联方式与立项不一致")
+    archive = archived_slots(ledger)
+    cuts, frames = {}, {}
+    for n, (_, body) in enumerate(segments, 1):
+        check_visible_copy(body, f"P3 段{n}")
+        frames[n] = frame_rows(body, gate.parse_shots(body), n)
+        if n > 1:
+            kind, reason = cut_plan(body, n, archive)
+            marker = f"> 段{n}动作衔接：{kind}"
+            if reason:
+                marker += f"\n> 段{n}换机位理由：{reason}"
+            text, count = re.subn(rf"^> 段{n}动作衔接：.*(?:\n> 段{n}换机位理由：.*)?$", lambda _: marker, text, flags=re.M)
+            if count != 1:
+                raise ValueError(f"段{n} 缺唯一的切点登记行")
+            check_cut(kind, frames[n-1][-1], frames[n][0])
+            cuts[n] = kind
+
+    def ref(slot):
+        f = cards[slot]["fields"]
+        return f"参考{f[1]}-{slot}-{f[2]} "
+
+    for n, ((_, body), (_, old)) in enumerate(zip(segments, units), 1):
+        head, timeline = old.split("【时间轴分镜】")
+        tail = timeline.split("【音效】", 1)[1]
+        mapping = {}
+        variants = shot_variants(ledger, n, head, len(frames[n]))
+        for actor, token in re.findall(r"([\w·]+)参考(@chr-\d+-图\d+-[^\s@]+ )", head):
+            mapping[actor] = actor + token
+        for token, name in re.findall(r"参考(@prp-\d+-图\d+-([^\s@]+) )", head):
+            alias = next((name[i:] for i in range(len(name)-1) if "@"+name[i:] in body), name)
+            if alias in mapping and mapping[alias] != token:
+                raise ValueError(f"段{n} 素材简称冲突 {alias}")
+            mapping[alias] = token
+        opening = re.search(r"^首镜起势：(.+)$", body, re.M)
+        if opening:
+            pose = bind_shot(opening[1], 1, mapping, variants)
+            head = head.partition("【站位声明】")[0] + "【站位声明】" + pose + "\n"
+        shots = visible_shots(gate.parse_shots(body))
+        lines = "\n".join(bind_shot(s[3], s[0], mapping, variants) for s in shots)
+        if gate.parse_shots(gate.subject_text(head + "【时间轴分镜】\n" + lines, body)) != shots:
+            raise ValueError(f"段{n} 镜行素材无法还原")
+        if auto:
+            slot = re.search(r"^(图\d+) · .*格1对镜1", body, re.M)[1]
+            count = len(shots)
+            use = ref(slot) + f"锁定逐镜构图，从左至右、逐行向下阅读，第1至{count}格依次对应镜1至{count}。"
+            if cuts.get(n) == "真实尾帧":
+                use += "第1格仅指镜1发展关键帧，起势以输入首帧为准。"
+            scene = re.search(r"^【场景资产】.*$", head, re.M)[0]
+            # 故事板用途集中在场景栏尾部，保留其后的时段光影。
+            prefix = re.split(r"参考@stb-", scene, 1)[0]
+            removed = scene[len(prefix):]
+            if re.search(r"参考@(?!stb-)", removed):
+                raise ValueError(f"段{n} 请先将非故事板引用排在故事板之前")
+            lighting = "时段光影：" + removed.split("时段光影：", 1)[1] if "时段光影：" in removed else ""
+            head = head.replace(scene, prefix + use + "全屏实拍。" + lighting)
+        # 首帧插槽与故事板是否自动挂载无关，只进入接续段。
+        head = re.sub(r"以〈段\d+实际尾帧〉作为镜1首帧，沿画中动作继续。", "", head)
+        if cuts.get(n) == "真实尾帧":
+            head = head.replace("【场景资产】", "【场景资产】" + gate.first_frame_slot(n), 1)
+        unit = head + "【时间轴分镜】\n" + lines + "\n【音效】" + tail
+        check_visible_copy(unit, f"P4 段{n}")
+        check_spatial_refs(unit, cards, n)
+        actual = set(gate.asset_refs(unit))
+        expected = {(f[1], slot, f[2]) for slot, card in cards.items() for f in [card["fields"]]
+                    if str(n) in re.findall(r"\d+", f[4]) and (auto or not card["uid"].startswith("STB-"))}
+        if actual != expected:
+            raise ValueError(f"段{n} P4 素材声明与 P2 不符 {actual ^ expected}")
+        text = text.replace(old, unit, 1)
+    errors, _ = gate.check_storyboards(text, [b for _, b in gate.parse_units(text)])
+    if errors:
+        raise ValueError(" / ".join(errors))
+    return text
+
+
 def main():
     ap = argparse.ArgumentParser(description="漫剧老李 V9.0.0 P4 投喂自动装配编译器")
+    ap.add_argument("--episode", help="分集目录，按P3重编现有P4镜行及故事板用途")
     ap.add_argument("--state", help="project_state.json 路径")
     ap.add_argument("--out", help="输出投喂稿 .md 路径（不指定则打印到标准输出）")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
         sys.exit(self_test())
-    if not args.state:
-        ap.print_help()
-        sys.exit(2)
-    state = json.load(open(args.state, encoding="utf-8"))
-    md = compile_project_to_feed(state)
+    if bool(args.episode) == bool(args.state):
+        ap.error("请选择 --episode 或 --state")
+    if args.episode:
+        md = compile_episode(args.episode)
+    else:
+        md = compile_project_to_feed(json.load(open(args.state, encoding="utf-8")))
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             f.write(md)

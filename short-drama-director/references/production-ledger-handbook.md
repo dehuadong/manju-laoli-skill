@@ -32,7 +32,7 @@
 
 ## 二、资产编码与执行台账
 
-图像资产遵循 [六类全剧编码](asset-delivery-modes.md#全剧资产库与分集制作)。CHR、SCN、PRP、POS、STB、BRG 各自独立编号。名称、造型和视角单列。AUD 与 Uxx 仅用于声音和执行台账。
+图像资产遵循 [五类全剧编码](asset-delivery-modes.md#全剧资产库与分集制作)。CHR、SCN、PRP、POS、STB 各自独立编号。名称、造型和视角单列。AUD 与 Uxx 仅用于声音和执行台账。
 
 ### 1. 角色资产编码（CHR-）
 - **格式** `CHR-NNN`，另记角色名、视角、状态及服装。
